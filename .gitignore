@@ -1,0 +1,25 @@
+# Build
+src-tauri/target/
+src-tauri/gen/
+dist/
+
+# Công cụ cá nhân của tác giả (không public)
+auto/
+preview/
+BAT_TU_DONG_BUILD.cmd
+
+# Dữ liệu người dùng: thư viện, cài đặt, khóa license, bộ cài tải về
+Data/
+Settings/
+Updates/
+Backup/
+Archives/
+Drivers/
+Addins/
+Keys/
+**/Data/manifest.json
+*.key
+*.pfx
+*.log
+selftest/
+.env

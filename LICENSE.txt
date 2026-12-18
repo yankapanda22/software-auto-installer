@@ -1,0 +1,11 @@
+Software Auto Installer
+Copyright (c) Nam JT - Nguyễn Hiền Nam
+
+Free license for Commercial and Non Commercial use.
+
+The software is provided "as is", without warranty of any kind. Operations that change
+Windows (drivers, Defender, domain, Sysprep, backup, uninstall) run only after explicit
+confirmation by the user and are the user's responsibility.
+
+Third-party components keep their own licenses: Slint (royalty-free desktop license /
+GPLv3), FlaUI (MIT), and the Rust crates listed in Cargo.toml.

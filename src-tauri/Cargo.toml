@@ -1,0 +1,48 @@
+[package]
+name = "software-auto-installer"
+version = "21.0.0"
+edition = "2021"
+authors = ["Nam JT - Nguyễn Hiền Nam"]
+description = "Software Auto Installer 21 - bộ công cụ triển khai máy trạm Windows (Rust + Tauri 2)"
+license-file = "../LICENSE.txt"
+
+[[bin]]
+name = "SoftwareAutoInstaller"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+anyhow = "1"
+sha2 = "0.10"
+hex = "0.4"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+rfd = "0.15"
+walkdir = "2"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+
+[features]
+# Bản build thường (cargo build) nhúng giao diện trong thư mục ../ui vào EXE.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+# Build nhanh cho vòng tự động (auto\AutoBuild.ps1)
+opt-level = 3
+lto = "thin"
+codegen-units = 16
+incremental = true
+strip = true
+
+[profile.dist]
+# Bản phát hành tối ưu tối đa (chậm, chỉ dùng khi đóng gói)
+inherits = "release"
+lto = true
+codegen-units = 1
+incremental = false

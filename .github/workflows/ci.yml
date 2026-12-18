@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Clippy
+        working-directory: src-tauri
+        run: cargo clippy --release --all-targets -- -D warnings
+      - name: Test
+        working-directory: src-tauri
+        env:
+          __COMPAT_LAYER: RunAsInvoker   # exe test có manifest Administrator
+        run: cargo test --release
+      - name: Build
+        working-directory: src-tauri
+        run: cargo build --release
+      - name: Self-test
+        shell: pwsh
+        env:
+          __COMPAT_LAYER: RunAsInvoker
+        run: |
+          $lib = Join-Path $env:RUNNER_TEMP 'sai-lib'; $out = Join-Path $env:RUNNER_TEMP 'sai-out'
+          New-Item -ItemType Directory -Force $lib, $out | Out-Null
+          $env:SAI_DATA_ROOT = $lib
+          Start-Process src-tauri\target\release\SoftwareAutoInstaller.exe -ArgumentList '--selftest', $out -Wait
+          $r = Get-Content (Join-Path $out 'report.json') -Raw | ConvertFrom-Json
+          if ($r.failed -ne 0) { throw "selftest failed=$($r.failed)" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SoftwareAutoInstaller
+          path: src-tauri/target/release/SoftwareAutoInstaller.exe
