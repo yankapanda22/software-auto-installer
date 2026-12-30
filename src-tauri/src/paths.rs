@@ -1,6 +1,7 @@
 //! Vị trí thư viện, runtime FlaUI, script PowerShell nhúng và các hàm đường dẫn an toàn.
 use anyhow::{Context, Result};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 const WINDOWS_PS1: &str = include_str!("../scripts/windows.ps1");
@@ -71,22 +72,52 @@ pub fn runtime_dir(base: &Path) -> PathBuf {
 pub struct Scripts {
     pub windows: PathBuf,
     pub install: PathBuf,
+    /// Giữ suốt đời app: tiến trình khác không sửa / đổi tên được script sẽ chạy bằng quyền Admin.
+    _locks: [std::fs::File; 2],
+}
+
+/// Đường dẫn thật (đã đi qua junction), bỏ tiền tố `\\?\` mà PowerShell không hiểu.
+fn real_path(path: &Path) -> PathBuf {
+    let Ok(real) = std::fs::canonicalize(path) else { return path.to_path_buf() };
+    let text = real.to_string_lossy();
+    if let Some(unc) = text.strip_prefix(r"\\?\UNC\") { return PathBuf::from(format!(r"\\{unc}")); }
+    PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text))
+}
+
+/// Ghi `bytes` vào file rồi khóa chỉ-đọc (chia sẻ đọc, không cho ghi/xóa/đổi tên) và kiểm tra lại qua chính
+/// tay cầm đó. File còn khóa khi tay cầm còn sống. Trả kèm đường dẫn thật để đưa cho PowerShell.
+pub fn write_locked(path: &Path, bytes: &[u8]) -> Result<(std::fs::File, PathBuf)> {
+    use std::io::Read;
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 1;
+    let parent = path.parent().context("Đường dẫn file không hợp lệ.")?;
+    std::fs::create_dir_all(parent).with_context(|| format!("Không tạo được {}", parent.display()))?;
+    let path = real_path(parent).join(path.file_name().context("Đường dẫn file không hợp lệ.")?);
+    if std::fs::symlink_metadata(&path).map(|m| m.file_type().is_symlink()).unwrap_or(false) { std::fs::remove_file(&path)?; }
+    if std::fs::read(&path).map(|old| old != bytes).unwrap_or(true) {
+        std::fs::write(&path, bytes).with_context(|| format!("Không ghi được {}", path.display()))?;
+    }
+    let mut file = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(&path)
+        .with_context(|| format!("Không khóa được {}", path.display()))?;
+    let mut actual = Vec::new();
+    file.read_to_end(&mut actual)?;
+    if actual != bytes { anyhow::bail!("{} bị thay đổi bởi tiến trình khác.", path.display()); }
+    Ok((file, path))
 }
 
 /// Ghi script nhúng ra đĩa (UTF-8 có BOM để PowerShell 5.1 đọc đúng tiếng Việt).
 pub fn extract_scripts() -> Result<Scripts> {
-    let dir = local_dir().join("scripts");
-    std::fs::create_dir_all(&dir).with_context(|| format!("Không tạo được {}", dir.display()))?;
-    let write = |name: &str, body: &str| -> Result<PathBuf> {
-        let path = dir.join(name);
+    // Thư mục theo nội dung: hai phiên bản app chạy cùng lúc không tranh nhau file đã khóa.
+    let version = hex::encode(Sha256::digest(format!("{WINDOWS_PS1}{INSTALL_PS1}").as_bytes()));
+    let dir = local_dir().join("scripts").join(&version[..12]);
+    let write = |name: &str, body: &str| -> Result<(std::fs::File, PathBuf)> {
         let mut bytes = vec![0xEF, 0xBB, 0xBF];
         bytes.extend_from_slice(body.as_bytes());
-        if std::fs::read(&path).unwrap_or_default() != bytes {
-            std::fs::write(&path, &bytes).with_context(|| format!("Không ghi được {}", path.display()))?;
-        }
-        Ok(path)
+        write_locked(&dir.join(name), &bytes)
     };
-    Ok(Scripts { windows: write("windows.ps1", WINDOWS_PS1)?, install: write("install.ps1", INSTALL_PS1)? })
+    let (windows_lock, windows) = write("windows.ps1", WINDOWS_PS1)?;
+    let (install_lock, install) = write("install.ps1", INSTALL_PS1)?;
+    Ok(Scripts { windows, install, _locks: [windows_lock, install_lock] })
 }
 
 pub fn powershell() -> PathBuf {
@@ -152,5 +183,30 @@ mod tests {
         assert_eq!(segment("con"), "_con");
         assert_eq!(segment("a/b. "), "a_b");
         assert_eq!(segment(""), "General");
+    }
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    #[test]
+    fn locked_file_cannot_be_changed_or_swapped_while_held() {
+        let dir = std::env::temp_dir().join(format!("sai-lock-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.ps1");
+        let (locked, path) = write_locked(&file, b"good").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"good");
+        assert!(std::fs::write(&file, b"evil").is_err());
+        assert!(std::fs::remove_file(&file).is_err());
+        assert!(std::fs::rename(&dir, dir.with_extension("moved")).is_err());
+        assert!(!path.to_string_lossy().starts_with(r"\\?\"));
+        drop(locked);
+        std::fs::write(&file, b"evil").unwrap();
+        // Nội dung đã bị đổi: ghi lại bản đúng rồi mới khóa.
+        let (_locked, path) = write_locked(&file, b"good").unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"good");
+        drop(_locked);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

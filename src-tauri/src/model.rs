@@ -89,7 +89,8 @@ pub fn kind_of(store: &Store, id: &str) -> Kind {
 
 pub fn installable(item: &Value, kind: Kind) -> bool {
     let k = text(item, "Kind").to_uppercase();
-    matches!(k.as_str(), "EXE" | "MSI" | "MSIX" | "APPX" | "MSIXBUNDLE" | "APPXBUNDLE" | "ZIP")
+    // "PORTABLE_ZIP": ZIP portable thêm từ bản 19 (giải nén vào thư mục đích, tạo shortcut).
+    matches!(k.as_str(), "EXE" | "MSI" | "MSIX" | "APPX" | "MSIXBUNDLE" | "APPXBUNDLE" | "ZIP" | "PORTABLE_ZIP")
         || (kind == Kind::Driver && matches!(k.as_str(), "INF" | "REFERENCE_FOLDER"))
 }
 

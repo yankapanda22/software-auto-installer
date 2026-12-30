@@ -154,6 +154,12 @@ pub struct Program {
 }
 
 impl Program {
+    /// App portable (giải nén từ ZIP) không ghi vào Registry: app tự nhận ra qua thư mục cài.
+    pub fn portable(name: &str, version: &str, dir: &str) -> Program {
+        Program { key: normalize_name(name), name: name.to_string(), version: version.to_string(), publisher: String::new(),
+                  scope: "Portable".into(), size_kb: 0, key_path: dir.to_string(), can_uninstall: false, has_quiet: false }
+    }
+
     pub fn from_value(value: &Value) -> Program {
         let name = text(value, "DisplayName");
         Program {
@@ -236,7 +242,11 @@ pub fn match_installed(items: &[Value], programs: &[Program]) -> HashMap<String,
             if let Some(list) = item.get("DetectionNames").and_then(Value::as_array) {
                 names.extend(list.iter().filter_map(|v| v.as_str().map(String::from)));
             }
-            let keys: Vec<String> = names.iter().map(|n| normalize_name(n)).filter(|k| k.len() >= 3).collect();
+            let mut keys: Vec<String> = names.iter().map(|n| normalize_name(n)).filter(|k| k.len() >= 3).collect();
+            // Tên phụ chỉ còn một từ đầu của tên hiển thị (vd. "Adobe Installer" → "adobe") là tên hãng, không phải sản phẩm.
+            if let Some(first) = keys.first().cloned() {
+                keys.retain(|k| k.contains(' ') || !first.starts_with(&format!("{k} ")));
+            }
             let Some(main) = keys.first().cloned() else { continue };
             // Từ có trong tên gói thì không bị coi là "thành phần lạ" (gói "Driver Nvidia PC" được phép khớp "... Graphics Driver").
             let driver = is_driver(item);
@@ -283,6 +293,16 @@ pub fn match_installed(items: &[Value], programs: &[Program]) -> HashMap<String,
 mod match_tests {
     use super::*;
     fn prog(name: &str) -> Program { Program::from_value(&serde_json::json!({ "DisplayName": name, "DisplayVersion": "1" })) }
+    #[test]
+    fn vendor_only_secondary_name_does_not_match_other_products() {
+        // ProductName "Adobe Installer" chỉ còn "adobe": không được coi Acrobat là Illustrator.
+        let programs = vec![prog("Adobe Acrobat (64-bit)"), prog("Adobe Genuine Service")];
+        let item = serde_json::json!({ "Id": "x", "DisplayName": "Adobe Illustrator 2026", "ProductName": "Adobe Installer",
+            "DetectionNames": ["Adobe Illustrator 2026", "Adobe Installer"] });
+        assert!(match_installed(std::slice::from_ref(&item), &programs).is_empty());
+        let installed = vec![prog("Adobe Acrobat (64-bit)"), prog("Adobe Illustrator 2026")];
+        assert_eq!(match_installed(&[item], &installed).get("x").map(|p| p.name.as_str()), Some("Adobe Illustrator 2026"));
+    }
     #[test]
     fn nvidia_driver_package() {
         let programs = vec![prog("NVIDIA HD Audio Driver 1.4.6.6"), prog("NVIDIA Graphics Driver 621.47"), prog("NVIDIA app 11.0.9.585")];

@@ -1017,5 +1017,10 @@
  "Ứng dụng không khai báo lệnh gỡ cài đặt.",
  "ứng dụng",
  "ỳýỷỹỵ",
- "— Không chọn —"
+ "— Không chọn —",
+ "CẢNH BÁO: chữ ký số hợp lệ nhưng người ký \"{0}\" không khớp nhà phát hành, hãy kiểm tra trước khi cài.",
+ "Bộ cài trong ZIP ({0}) không có chữ ký số hợp lệ ({1}), app không tự chạy. File đã giải nén ở {2}",
+ "Chọn thư mục con để giải nén ZIP, không dùng trực tiếp {0}",
+ "Thư mục đã có file không thuộc ứng dụng này (vd. {0}), không thay: {1}. Đổi thư mục cài hoặc dọn thư mục rồi cài lại.",
+ "Không thay được bản cũ (ứng dụng đang mở?), đã giữ nguyên: {0}"
 ]

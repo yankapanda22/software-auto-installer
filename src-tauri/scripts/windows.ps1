@@ -147,6 +147,14 @@ function Use-Web {
 # Tien do cho giao dien: ghi {stage, bytes, total} vao file progressPath (Rust doc ~4 lan/giay). Khong ghi gi ngoai so lieu.
 $script:ProgLast = [DateTime]::MinValue
 $script:ProgClock = [Diagnostics.Stopwatch]::StartNew()
+# Bộ cài trong ZIP đã giải nén: ưu tiên tên setup/install, rồi file duy nhất, rồi file lớn nhất; bỏ qua trình gỡ.
+function Pick-Installer([string]$dir, [string[]]$extensions) {
+  $all = @(Get-ChildItem -LiteralPath $dir -Recurse -File | Where-Object { $extensions -contains $_.Extension.ToLower() -and $_.BaseName -notmatch '(?i)^unins|uninstall' })
+  $named = @($all | Where-Object { $_.Name -match '(?i)setup|install' })
+  if ($named.Count) { return $named[0] }
+  return @($all | Sort-Object Length -Descending)[0]
+}
+
 function Write-Prog([string]$path, [string]$stage, [long]$bytes, [long]$total, [switch]$Force, [long]$ms = 0) {
   if (-not $path) { return }
   $now = [DateTime]::UtcNow
@@ -786,34 +794,32 @@ try {
       $full = [IO.Path]::GetFullPath($file)
       if (-not $full.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path -LiteralPath $full)) { throw 'Chỉ cài file nằm trong thư mục Updates.' }
       $ext = [IO.Path]::GetExtension($full).ToLower()
-      $innerWarning = ''
+      $fromZip = $ext -eq '.zip'
       if ($ext -eq '.zip') {
         # Hang phat hanh dang .zip (TRCC, ASRock...): giai nen canh file roi chay bo cai ben trong
         if ([bool]$p.auto) { throw 'Bộ cài dạng .zip, cần cài tay.' }
         $dest = Join-Path (Split-Path $full -Parent) ([IO.Path]::GetFileNameWithoutExtension($full))
         if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
         Expand-Archive -LiteralPath $full -DestinationPath $dest -Force
-        $exes = @(Get-ChildItem -LiteralPath $dest -Recurse -File -Include *.exe, *.msi)
-        $pick = @($exes | Where-Object { $_.Name -match '(?i)setup|install' })[0]
-        if (-not $pick -and $exes.Count -eq 1) { $pick = $exes[0] }
-        if (-not $pick) { $pick = @($exes | Sort-Object Length -Descending)[0] }
+        $pick = Pick-Installer $dest @('.exe', '.msi')
         if (-not $pick) { throw 'Trong file .zip không có bộ cài .exe / .msi.' }
         $full = $pick.FullName
         $ext = [IO.Path]::GetExtension($full).ToLower()
-        # Bộ cài bên trong ZIP phải được người dùng thấy rõ nếu không có chữ ký số hợp lệ.
+        # Không tự chạy bộ cài không có chữ ký số hợp lệ: người dùng tự kiểm tra rồi mở tay.
         $innerSig = Get-AuthenticodeSignature -LiteralPath $full
-        if ($innerSig.Status -ne 'Valid') { $innerWarning = ' CẢNH BÁO: bộ cài trong ZIP không có chữ ký số hợp lệ (' + $innerSig.Status + '), chỉ chạy nếu bạn tin nguồn này.' }
+        if ($innerSig.Status -ne 'Valid') { throw ('Bộ cài trong ZIP (' + $pick.Name + ') không có chữ ký số hợp lệ (' + $innerSig.Status + '), app không tự chạy. File đã giải nén ở ' + $dest) }
       }
       if ($ext -notin @('.exe', '.msi')) { throw 'Chỉ tự cài file .exe / .msi.' }
       # Luu y: khong dung 'return' trong nhanh switch (no thoat ca script truoc khi ghi ket qua)
       $type = [string]$p.type
       if ($ext -eq '.msi') { $type = 'msi' }
       elseif (-not $type -and [IO.Path]::GetFileName($full) -match '(?i)^Firefox Setup') { $type = 'nullsoft' }
-      $silent = Silent-Args $type $full
+      # Bộ cài lấy từ ZIP luôn mở cho người dùng bấm tiếp, không cài im lặng.
+      $silent = $(if ($fromZip) { $null } else { Silent-Args $type $full })
       if (-not $silent -and [bool]$p.auto) { throw 'Bộ cài này không có chế độ cài im lặng, cần cài tay.' }
       if (-not $silent) {
         Start-Process -FilePath $full
-        [ordered]@{ Message = 'Bộ cài này không có chế độ cài im lặng đáng tin cậy, app đã mở bộ cài để bạn bấm tiếp.' + $innerWarning; Running = $false; Interactive = $true }
+        [ordered]@{ Message = 'Bộ cài này không có chế độ cài im lặng đáng tin cậy, app đã mở bộ cài để bạn bấm tiếp.'; Running = $false; Interactive = $true }
       } else {
         # Start-AndWait: không treo khi bộ cài mở app ở cuối (Start-Process -Wait chờ cả app đó).
         if ($ext -eq '.msi') { $exit = Start-AndWait (Join-Path $env:SystemRoot 'System32\msiexec.exe') ('/i "' + $full + '" ' + $silent) }
@@ -825,7 +831,7 @@ try {
         $running = $false
         if ([string]$p.process -match '^[A-Za-z0-9_.+-]{1,40}$') { $running = [bool](Get-Process -Name ([string]$p.process) -ErrorAction SilentlyContinue) }
         $reboot = ($exit -in @(3010, 1641))
-        [ordered]@{ Message = 'Đã cài xong.' + $(if ($reboot) { ' Cần khởi động lại Windows để hoàn tất.' } else { '' }) + $innerWarning; Running = $running; RebootRequired = $reboot }
+        [ordered]@{ Message = 'Đã cài xong.' + $(if ($reboot) { ' Cần khởi động lại Windows để hoàn tất.' } else { '' }); Running = $running; RebootRequired = $reboot }
       }
     }
     'library.replace' {
@@ -842,10 +848,7 @@ try {
         Write-Prog ([string]$p.progressPath) 'extract' 0 0 -Force
         $extractDir = Join-Path (Split-Path $source -Parent) ([IO.Path]::GetFileNameWithoutExtension($source) + '.lib-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
         Expand-Archive -LiteralPath $source -DestinationPath $extractDir -Force
-        $found = @(Get-ChildItem -LiteralPath $extractDir -Recurse -File -Filter ('*' + $targetExt))
-        $pick = @($found | Where-Object { $_.Name -match '(?i)setup|install' })[0]
-        if (-not $pick -and $found.Count -eq 1) { $pick = $found[0] }
-        if (-not $pick) { $pick = @($found | Sort-Object Length -Descending)[0] }
+        $pick = Pick-Installer $extractDir @($targetExt)
         if (-not $pick) { Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue; throw ('Trong file .zip không có bộ cài ' + $targetExt + ' để thay vào thư viện.') }
         $source = $pick.FullName
       }

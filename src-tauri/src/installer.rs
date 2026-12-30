@@ -49,6 +49,80 @@ struct Outcome { ok: bool, cancelled: bool, message: String, reboot: bool, exit_
 
 const INSTALLABLE: &[&str] = &["exe", "msi", "msix", "appx", "msixbundle", "appxbundle", "zip"];
 
+/// ZIP portable → (thư mục cài, file mở app, tên shortcut). Mặc định giải nén vào %ProgramFiles%\\<tên thư mục app>
+/// (PortableFolderName của bản 19, nếu không có thì tên mục) và tạo shortcut ra Desktop (ShortcutName, nếu không có thì tên mục).
+/// File mở app: PortableExeRelativePath nếu có; không có thì install.ps1 tự tìm EXE chính sau khi giải nén.
+/// Mục đã đặt InstallDirectory riêng thì giữ nguyên. Tên lấy từ manifest đều được làm sạch.
+fn portable_defaults(item: &Value, is_zip: bool) -> (String, String, String) {
+    let explicit = text(item, "InstallDirectory");
+    if !is_zip { return (explicit, String::new(), String::new()); }
+    let clean = |v: String| if v.trim().is_empty() { String::new() } else { segment(&v) };
+    let folder = { let f = clean(text(item, "PortableFolderName")); if f.is_empty() { clean(name_of(item)) } else { f } };
+    let install_dir = if !explicit.trim().is_empty() { explicit } else if folder.is_empty() { String::new() } else { format!("%ProgramFiles%\\{folder}") };
+    let rel = text(item, "PortableExeRelativePath").replace('/', "\\");
+    let rel_ok = !rel.is_empty() && !rel.contains(':') && !rel.starts_with('\\') && rel.split('\\').all(|p| !p.is_empty() && p != "." && p != "..");
+    let launch = if rel_ok && !install_dir.is_empty() { format!("{{InstallDir}}\\{rel}") } else { String::new() };
+    let shortcut = if install_dir.is_empty() { String::new() } else { let n = clean(text(item, "ShortcutName")); if n.is_empty() { clean(name_of(item)) } else { n } };
+    (install_dir, launch, shortcut)
+}
+
+/// Thay %BIẾN% bằng biến môi trường (như ExpandEnvironmentVariables của Windows).
+fn expand_env(value: &str) -> String {
+    let mut out = String::new();
+    let mut rest = value;
+    while let Some(start) = rest.find('%') {
+        let Some(len) = rest[start + 1..].find('%') else { break };
+        let name = &rest[start + 1..start + 1 + len];
+        match std::env::var(name) {
+            Ok(v) if !name.is_empty() => { out.push_str(&rest[..start]); out.push_str(&v); }
+            _ => out.push_str(&rest[..start + len + 2]),
+        }
+        rest = &rest[start + len + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// EXE chính trong thư mục portable (cùng quy tắc ưu tiên với install.ps1, chỉ xét thư mục gốc).
+fn portable_exe(dir: &Path, launch: &str, names: &[String]) -> Option<PathBuf> {
+    if !launch.is_empty() {
+        let p = PathBuf::from(launch.replace("{InstallDir}", &dir.display().to_string()));
+        return p.is_file().then_some(p);
+    }
+    let skip = ["unins", "uninstall", "setup", "install", "update", "crash", "helper", "redist"];
+    let exes: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path())
+        .filter(|p| p.extension().map(|x| x.eq_ignore_ascii_case("exe")).unwrap_or(false))
+        .filter(|p| { let n = p.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default(); !skip.iter().any(|k| n.contains(k)) })
+        .collect();
+    let words: Vec<String> = names.iter().flat_map(|n| n.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() >= 3).map(String::from).collect::<Vec<_>>()).collect();
+    exes.iter().find(|p| { let n = p.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default(); words.iter().any(|w| n.contains(w.as_str())) })
+        .or(if exes.len() == 1 { exes.first() } else { None }).cloned()
+}
+
+/// App ZIP portable trong thư viện đã giải nén ra máy (Windows không ghi chúng vào Registry): trả danh sách để
+/// coi như "đã cài". Phiên bản đọc từ chính file EXE (không đọc được thì để trống = "Đã cài").
+pub fn portable_installed(store: &Store, registry: &[crate::catalog::Program]) -> Vec<crate::catalog::Program> {
+    let known: Vec<String> = registry.iter().map(|p| crate::catalog::normalize_name(&p.name)).collect();
+    let mut found: Vec<(String, PathBuf, PathBuf)> = Vec::new();
+    for item in store.all_items() {
+        let Ok(source) = store.resolve_entry(&item) else { continue };
+        if !source.extension().map(|x| x.eq_ignore_ascii_case("zip")).unwrap_or(false) { continue; }
+        let name = name_of(&item);
+        if name.trim().is_empty() || known.contains(&crate::catalog::normalize_name(&name)) { continue; }
+        let (dir, launch, shortcut) = portable_defaults(&item, true);
+        if dir.is_empty() { continue; }
+        let dir = PathBuf::from(expand_env(&dir));
+        if !dir.is_dir() { continue; }
+        if let Some(exe) = portable_exe(&dir, &launch, &[name.clone(), shortcut]) { found.push((name, dir, exe)); }
+    }
+    if found.is_empty() { return Vec::new(); }
+    let versions = crate::catalog::file_versions(&found.iter().map(|(_, _, e)| e.clone()).collect::<Vec<_>>());
+    found.iter().map(|(name, dir, exe)| {
+        let version = versions.get(&paths::normalize(exe)).cloned().unwrap_or_default();
+        crate::catalog::Program::portable(name, &version, &dir.display().to_string())
+    }).collect()
+}
+
 /// Build the JSON config consumed by install.ps1 (same fields as v19/v20).
 pub fn make_config(store: &Store, item: &Value, runtime: &Path, folder: &Path, options: &Options) -> Result<Value> {
     let workflow = workflow_of(item);
@@ -81,7 +155,10 @@ pub fn make_config(store: &Store, item: &Value, runtime: &Path, folder: &Path, o
             actions.push(next);
         }
     }
+    // ZIP portable thêm từ bản 19: có PortableFolderName / PortableExeRelativePath / ShortcutName thay cho quy trình.
+    let (install_dir, portable_launch, portable_shortcut) = portable_defaults(item, ext == "zip");
     let launch = { let l = wf_text(&workflow, "LaunchPath"); if l.is_empty() { text(item, "LaunchPath") } else { l } };
+    let launch = if launch.is_empty() { portable_launch } else { launch };
     let timeout = workflow.get("TimeoutSeconds").and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))).unwrap_or(7200).clamp(30, 86400);
     let gen_base = wf_text(&workflow, "GeneratorSourceBase");
     let config = json!({
@@ -89,13 +166,14 @@ pub fn make_config(store: &Store, item: &Value, runtime: &Path, folder: &Path, o
         "LaunchFile": source.display().to_string(),
         "WorkingDirectory": source.parent().map(|p| p.display().to_string()).unwrap_or_default(),
         "LaunchArguments": args,
-        "InstallDirectory": text(item, "InstallDirectory"),
+        "InstallDirectory": install_dir,
         "AppName": name_of(item),
         "Base": store.base.display().to_string(),
         "ResultPath": folder.join("result.json"), "StopPath": folder.join("stop"), "CancelPath": folder.join("cancel"),
         "LogPath": folder.join("run.log"), "ProgressPath": folder.join("progress.json"),
         "Runtime": runtime.display().to_string(),
-        "CreateShortcut": options.create_shortcut, "LaunchAfterInstall": options.launch_after_install,
+        "CreateShortcut": options.create_shortcut || !portable_shortcut.is_empty(),
+        "ShortcutName": portable_shortcut, "LaunchAfterInstall": options.launch_after_install,
         "TimeoutSeconds": timeout,
         "AutomationSteps": if auto { steps } else { json!([]) },
         "AfterLaunchSteps": if auto { after } else { json!([]) },
@@ -130,9 +208,15 @@ fn run_script(store: &Arc<Mutex<Store>>, item: &Value, script: &Path, runtime: &
             Err(e) => return Outcome { ok: false, cancelled: false, message: e.to_string(), reboot: false, exit_code: Value::Null, log },
         }
     }
+    // Khóa config.json suốt lúc cài: script chạy quyền Admin không đọc phải bản bị sửa.
+    let (_config_lock, config_path) = match serde_json::to_vec_pretty(&config).map_err(anyhow::Error::from)
+        .and_then(|body| paths::write_locked(&folder.join("config.json"), &body)) {
+        Ok(locked) => locked,
+        Err(e) => return Outcome { ok: false, cancelled: false, message: e.to_string(), reboot: false, exit_code: Value::Null, log },
+    };
     let spawned = paths::powershell_command()
         .args(["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File"]).arg(script)
-        .arg("-ConfigPath").arg(folder.join("config.json"))
+        .arg("-ConfigPath").arg(&config_path)
         .env("SAI_LICENSE_KEY", key)
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
@@ -263,4 +347,55 @@ fn run_queue_inner(store: Arc<Mutex<Store>>, queue: Arc<Mutex<Queue>>, script: P
     }
     queue.lock().unwrap_or_else(|e| e.into_inner()).running = false;
     notify();
+}
+
+#[cfg(test)]
+mod portable_tests {
+    use super::*;
+
+    #[test]
+    fn v19_portable_zip_gets_folder_launch_and_shortcut() {
+        let item = json!({ "Kind": "PORTABLE_ZIP", "PortableFolderName": "WinBox Windows", "PortableExeRelativePath": "WinBox.exe", "ShortcutName": "WinBox" });
+        assert_eq!(portable_defaults(&item, true), ("%ProgramFiles%\\WinBox Windows".into(), "{InstallDir}\\WinBox.exe".into(), "WinBox".into()));
+        assert!(crate::model::installable(&item, crate::model::Kind::Software));
+    }
+
+    #[test]
+    fn explicit_install_directory_wins_and_unsafe_exe_path_is_ignored() {
+        let item = json!({ "InstallDirectory": "D:\\Tools\\WB", "PortableFolderName": "x", "PortableExeRelativePath": "..\\evil.exe", "ShortcutName": "WB" });
+        assert_eq!(portable_defaults(&item, true), ("D:\\Tools\\WB".into(), String::new(), "WB".into()));
+        let bad = json!({ "PortableFolderName": "a/../b", "PortableExeRelativePath": "C:\\x.exe" });
+        let (dir, launch, _) = portable_defaults(&bad, true);
+        assert!(!dir.contains('/') && launch.is_empty());
+    }
+
+    #[test]
+    fn expands_environment_variables() {
+        std::env::set_var("SAI_TEST_PF", "C:\\PF");
+        assert_eq!(expand_env("%SAI_TEST_PF%\\App"), "C:\\PF\\App");
+        assert_eq!(expand_env("%SAI_NOT_SET_X%\\a"), "%SAI_NOT_SET_X%\\a");
+        assert_eq!(expand_env("100%"), "100%");
+    }
+
+    #[test]
+    fn finds_portable_exe_by_name_and_skips_uninstallers() {
+        let dir = std::env::temp_dir().join(format!("sai-pexe-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["WinBox.exe", "uninstall.exe", "other.exe"] { std::fs::write(dir.join(f), b"x").unwrap(); }
+        assert!(portable_exe(&dir, "", &["WinBox".into()]).unwrap().ends_with("WinBox.exe"));
+        assert!(portable_exe(&dir, "", &["Nothing".into()]).is_none());
+        assert!(portable_exe(&dir, "{InstallDir}\\other.exe", &[]).unwrap().ends_with("other.exe"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn plain_items_are_unchanged() {
+        assert_eq!(portable_defaults(&json!({ "Kind": "EXE", "DisplayName": "X" }), false), (String::new(), String::new(), String::new()));
+    }
+
+    #[test]
+    fn any_zip_goes_to_program_files_with_desktop_shortcut() {
+        let item = json!({ "Kind": "ZIP", "DisplayName": "Putty Tools" });
+        assert_eq!(portable_defaults(&item, true), ("%ProgramFiles%\\Putty Tools".into(), String::new(), "Putty Tools".into()));
+    }
 }

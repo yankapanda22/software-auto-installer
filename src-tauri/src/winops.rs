@@ -1,7 +1,7 @@
 //! Bridge to scripts/windows.ps1: JSON request file in, JSON result file out.
 //! No command-string concatenation; only whitelisted operations.
 use crate::paths;
-use crate::store::{atomic_write, read_json};
+use crate::store::{read_json};
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use std::os::windows::process::CommandExt;
@@ -77,7 +77,9 @@ fn run_inner(operation: &str, mut args: Value, on_progress: Option<&dyn Fn(&Valu
     let progress_path = dir.join("progress.json");
     if on_progress.is_some() { if let Some(o) = args.as_object_mut() { o.insert("progressPath".into(), json!(progress_path)); } }
     let outcome = (|| -> Result<Value> {
-        atomic_write(&request, &json!({ "operation": operation, "args": args, "resultPath": result_path }))?;
+        // Giữ khóa tới khi tiến trình con xong: không ai đổi được thao tác sẽ chạy bằng quyền Admin.
+        let body = serde_json::to_vec(&json!({ "operation": operation, "args": args, "resultPath": result_path }))?;
+        let (_request_lock, request) = paths::write_locked(&request, &body)?;
         let mut child = paths::powershell_command()
             .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
             .arg(script)

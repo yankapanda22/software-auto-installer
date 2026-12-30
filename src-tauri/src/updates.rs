@@ -60,8 +60,22 @@ const CATALOG: &[Known] = &[
     k("PowerToys", "Microsoft.PowerToys", &["powertoys"]),
     k("CPU-Z", "CPUID.CPU-Z", &["cpu-z", "cpuz"]),
     k("HWiNFO", "REALiX.HWiNFO", &["hwinfo"]),
-    k("CrystalDiskInfo", "CrystalDewWorld.CrystalDiskInfo", &["crystaldiskinfo"]),
+    k("CrystalDiskInfo", "CrystalDewWorld.CrystalDiskInfo", &["crystaldiskinfo", "crystal disk info"]),
+    k("CrystalDiskMark", "CrystalDewWorld.CrystalDiskMark", &["crystaldiskmark", "crystal disk mark"]),
     k("Rufus", "Rufus.Rufus", &["rufus"]),
+    k("WinBox", "Mikrotik.Winbox", &["winbox"]),
+    k("Advanced IP Scanner", "Famatech.AdvancedIPScanner", &["advanced ip scanner"]),
+    k("TreeSize Free", "JAMSoftware.TreeSize.Free", &["treesize", "tree size"]),
+    k("PDF-XChange Editor", "TrackerSoftware.PDF-XChangeEditor", &["pdf-xchange editor", "pdf exchange editor"]),
+    k("Parsec", "Parsec.Parsec", &["parsec"]),
+    k("Cursor", "Anysphere.Cursor", &["cursor"]),
+    k("iCloud", "Apple.iCloud", &["icloud"]),
+    k("iTunes", "Apple.iTunes", &["itunes"]),
+    k("Java 8 (JRE)", "Oracle.JavaRuntimeEnvironment", &["java platform se 8", "java 8 update", "java"]),
+    k("Microsoft OneDrive", "Microsoft.OneDrive", &["onedrive", "one drive"]),
+    k("WeMod", "WeMod.WeMod", &["wemod"]),
+    // Bản dùng thử (trialware), tải miễn phí từ RARLab.
+    k("WinRAR", "RARLab.WinRAR", &["winrar"]),
     k("Ventoy", "Ventoy.Ventoy", &["ventoy"]),
     k("WinSCP", "WinSCP.WinSCP", &["winscp"]),
     k("VirtualBox", "Oracle.VirtualBox", &["virtualbox"]),
@@ -547,7 +561,7 @@ pub fn check(app: &App, keys: Vec<String>) {
     let prefer_of = |e: &Entry| -> String {
         if e.lib_id.is_empty() { return String::new(); }
         store.find(&e.lib_id).and_then(|item| store.resolve_entry(&item).ok())
-            .and_then(|p| p.extension().map(|x| x.to_string_lossy().to_lowercase())).filter(|x| x == "exe" || x == "msi").unwrap_or_default()
+            .and_then(|p| p.extension().map(|x| x.to_string_lossy().to_lowercase())).filter(|x| x == "exe" || x == "msi" || x == "zip").unwrap_or_default()
     };
     let jobs: VecDeque<(String, String, String, String)> = {
         let mut up = app.updates.lock().unwrap_or_else(|e| e.into_inner());
@@ -894,14 +908,20 @@ pub fn library_target(store: &Store, e: &Entry) -> std::result::Result<LibTarget
     // "Foxit PDF Reader" không được thay "Foxit PDF Editor", nhưng "Firefox" = "Mozilla Firefox", "VLC" = "VLC media player".
     // Driver/phần mềm hãng: mục thư viện đã được ghép bằng từ khóa riêng của danh mục driver (polychrome, trcc, icue...)
     // hoặc là gói driver NVIDIA của card đang dùng, nên không cần so tên ("Driver Nvidia PC" ≠ "NVIDIA GeForce RTX 5070").
-    if e.group != "drv" && !library_names(&item).iter().any(|n| name_covers(n, &e.name)) {
+    // Từ khóa nhiều từ của danh mục (vd. "pdf exchange editor") cũng là tên hợp lệ: đủ cụ thể, không nhầm sản phẩm.
+    let names = library_names(&item);
+    let covered = names.iter().any(|n| name_covers(n, &e.name))
+        || e.keys.iter().any(|k| k.split_whitespace().count() >= 2 && names.iter().any(|n| name_covers(n, k)));
+    if e.group != "drv" && !covered {
         return Err(format!("Tên mục thư viện \"{}\" không khớp chặt \"{}\"; không tự thay để tránh nhầm sản phẩm.", name_of(&item), e.name));
     }
     if flag(&item, "IsReferenceOnly") { return Err("Mục thư viện là thư mục tham chiếu, không thay tự động.".into()); }
-    if !text(&item, "ZipMode").is_empty() || !text(&item, "PortableFolderName").is_empty() { return Err("Mục thư viện là bản portable/ZIP, không thay tự động.".into()); }
     let path = store.resolve_entry(&item).map_err(|e| e.to_string())?;
     let ext = path.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
-    if !matches!(ext.as_str(), "exe" | "msi") { return Err("Chỉ thay tự động bộ cài .exe/.msi.".into()); }
+    // ZIP portable (vd. WinBox): thay được bằng ZIP portable mới của cùng nguồn (cùng loại file, đã khớp SHA256).
+    let portable = !text(&item, "ZipMode").is_empty() || !text(&item, "PortableFolderName").is_empty() || text(&item, "Kind").to_uppercase().starts_with("PORTABLE");
+    if portable && !(ext == "zip" && extension(&e.file_name) == "zip") { return Err("Mục thư viện là bản portable/ZIP, chỉ thay bằng ZIP portable mới.".into()); }
+    if !portable && !matches!(ext.as_str(), "exe" | "msi") { return Err("Chỉ thay tự động bộ cài .exe/.msi.".into()); }
     let new_ext = extension(&e.file_name);
     // Hãng phát hành dạng .zip (TRCC, ASRock): bộ cài .exe/.msi bên trong ZIP được lấy ra để thay (windows.ps1 library.replace).
     let zip_inner = new_ext == "zip" && e.provider == "vendor";
@@ -1281,6 +1301,31 @@ mod library_tests {
         assert!(relative.ends_with("chrome.msi") && paths::within(&t.root, &t.target));
         let _ = std::fs::remove_dir_all(base);
         let _ = std::fs::remove_dir_all(base2);
+    }
+
+    #[test]
+    fn portable_zip_is_replaced_only_by_a_new_zip() {
+        let (store, base) = store_with(json!({ "Id": "c", "DisplayName": "WinBox", "FileName": "IT\\WinBox.zip", "AssetRoot": "Packages",
+            "Kind": "PORTABLE_ZIP", "ZipMode": "Portable", "PortableFolderName": "WinBox Windows" }));
+        let mut e = entry("4.3", "WinBox_Windows.zip");
+        e.name = "WinBox".into();
+        let t = library_target(&store, &e).unwrap();
+        assert!(t.relocate.is_none() && t.target.ends_with("IT\\WinBox.zip"));
+        e.file_name = "winbox-setup.exe".into();
+        assert!(library_target(&store, &e).unwrap_err().contains("ZIP portable"));
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn specific_multi_word_key_counts_as_same_product() {
+        let (store, base) = store_with(json!({ "Id": "c", "DisplayName": "PDF Exchange Editor", "FileName": "PDF\\x.msi", "AssetRoot": "Packages" }));
+        let mut e = entry("11.0.1.0", "x.msi");
+        e.name = "PDF-XChange Editor".into();
+        e.keys = vec!["pdf-xchange editor".into(), "pdf exchange editor".into()];
+        assert!(library_target(&store, &e).is_ok());
+        e.keys = vec!["pdf".into()];
+        assert!(library_target(&store, &e).unwrap_err().contains("không khớp"));
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]

@@ -201,5 +201,10 @@
   "Ứng dụng không khai báo lệnh gỡ cài đặt.": "The app does not declare an uninstall command.",
   "ứng dụng": "apps",
   "ỳýỷỹỵ": "ỳýỷỹỵ",
-  "— Không chọn —": "— None —"
+  "— Không chọn —": "— None —",
+  "CẢNH BÁO: chữ ký số hợp lệ nhưng người ký \"{0}\" không khớp nhà phát hành, hãy kiểm tra trước khi cài.": "WARNING: the digital signature is valid but the signer \"{0}\" does not match the publisher. Check the file before installing.",
+  "Bộ cài trong ZIP ({0}) không có chữ ký số hợp lệ ({1}), app không tự chạy. File đã giải nén ở {2}": "The installer in the ZIP ({0}) has no valid digital signature ({1}), so the app will not run it. Extracted to {2}",
+  "Chọn thư mục con để giải nén ZIP, không dùng trực tiếp {0}": "Choose a subfolder to extract the ZIP into; do not use {0} directly",
+  "Thư mục đã có file không thuộc ứng dụng này (vd. {0}), không thay: {1}. Đổi thư mục cài hoặc dọn thư mục rồi cài lại.": "The folder contains files that do not belong to this app (e.g. {0}), not replaced: {1}. Change the install folder or clear it, then install again.",
+  "Không thay được bản cũ (ứng dụng đang mở?), đã giữ nguyên: {0}": "Could not replace the old version (is the app running?), it was left unchanged: {0}"
 }

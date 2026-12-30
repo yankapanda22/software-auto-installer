@@ -84,7 +84,7 @@
       else { S.toast(d.libraryNote || `Đã tải ${d.name} ${d.latest}.`, d.libraryNote ? 'warn' : null); S.run('open_path', { path: d.path, select: true }); }
       return;
     }
-    const proof = d.hashChecked ? 'Đã khớp SHA256 với nguồn chính thức.' : d.signed ? `Chữ ký số hợp lệ${d.signer ? ': ' + d.signer : ''}.` : d.vendorZip ? 'File .zip tải từ trang chính thức của hãng.' : 'CẢNH BÁO: file không có chữ ký số hợp lệ, hãy kiểm tra trước khi cài.';
+    const proof = d.hashChecked ? 'Đã khớp SHA256 với nguồn chính thức.' : d.signed && !d.trusted ? `CẢNH BÁO: chữ ký số hợp lệ nhưng người ký "${d.signer || 'không rõ'}" không khớp nhà phát hành, hãy kiểm tra trước khi cài.` : d.signed ? `Chữ ký số hợp lệ${d.signer ? ': ' + d.signer : ''}.` : d.vendorZip ? 'File .zip tải từ trang chính thức của hãng.' : 'CẢNH BÁO: file không có chữ ký số hợp lệ, hãy kiểm tra trước khi cài.';
     const libLine = d.library ? '\nBộ cài trong thư viện cũng sẽ được thay bằng bản này (bản cũ vào Thùng rác).' : d.libraryNote ? `\nThư viện: ${d.libraryNote}` : '';
     const how = d.manualZip ? 'Hãng chỉ phát hành file .zip: app sẽ giải nén rồi mở bộ cài bên trong để bạn bấm tiếp (cài tay). Windows có thể hỏi UAC.' : 'Bộ cài chạy ở chế độ im lặng khi có thể; Windows có thể hỏi UAC.';
     const ok = await S.confirm(d.manualZip ? `Giải nén và mở bộ cài ${d.name}` : `Cài ${d.name}`, `Đã tải ${d.name} ${d.latest}${d.reused ? ' (dùng lại file đã tải trước đó)' : ''}.\n${proof}\nFile: ${d.path}${libLine}\n${how}`, d.manualZip ? 'Giải nén và mở bộ cài' : 'Cài ngay', !d.trusted);

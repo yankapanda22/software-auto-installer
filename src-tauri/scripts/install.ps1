@@ -95,12 +95,34 @@ function Replay([string]$file, [string]$arguments, $steps, [string]$stage) {
   $script:exitCode = $r.ExitCode
 }
 
+# EXE chính của app portable: ưu tiên tên giống tên app, rồi EXE duy nhất ở thư mục gốc, rồi EXE lớn nhất (bỏ qua trình gỡ/cập nhật).
+function Find-PortableExe([string]$dir) {
+  if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return $null }
+  $skip = '(?i)unins|uninstall|setup|install|update|updater|crash|report|helper|redist|vcredist|dotnet'
+  $all = @(Get-ChildItem -LiteralPath $dir -Filter *.exe -File -Recurse -Depth 2 -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch $skip })
+  if ($all.Count -eq 0) { return $null }
+  $words = @(([string]$c.ShortcutName + ' ' + [string]$c.AppName).ToLowerInvariant() -split '[^a-z0-9]+' | Where-Object { $_.Length -ge 3 })
+  $named = @($all | Where-Object { $n = $_.BaseName.ToLowerInvariant(); @($words | Where-Object { $n.Contains($_) }).Count -gt 0 } | Sort-Object { $_.FullName.Split('\').Count }, { -$_.Length })
+  if ($named.Count) { return $named[0].FullName }
+  $top = @($all | Where-Object { $_.DirectoryName -eq $dir })
+  if ($top.Count -eq 1) { return $top[0].FullName }
+  return (@($all | Sort-Object Length -Descending)[0]).FullName
+}
+
 function Install-PortableArchive([string]$file) {
   if (-not $c.InstallDirectory) { throw 'ZIP portable cần thư mục cài đích (đặt trong Quy trình).' }
   $dest = [IO.Path]::GetFullPath((Expand-Value $c.InstallDirectory)).TrimEnd('\')
-  if (Test-Path -LiteralPath $dest) { throw 'Thư mục portable đã tồn tại. Chọn thư mục mới để tránh ghi đè.' }
+  # Cài lại / lên bản mới: bản cũ được đưa vào Thùng rác sau khi giải nén bản mới xong (lỗi giữa chừng thì bản cũ còn nguyên).
+  $replaceOld = Test-Path -LiteralPath $dest
+  if ($replaceOld -and -not (Test-Path -LiteralPath $dest -PathType Container)) { throw ('Đích portable là một file, không phải thư mục: ' + $dest) }
   $parent = [IO.Path]::GetDirectoryName($dest)
   if (-not $parent) { throw 'Chọn thư mục con để giải nén ZIP.' }
+  # Không bao giờ thay cả một thư mục của Windows / người dùng.
+  foreach ($special in 'Windows', 'ProgramFiles', 'ProgramFilesX86', 'CommonApplicationData', 'UserProfile', 'DesktopDirectory', 'MyDocuments', 'LocalApplicationData', 'ApplicationData') {
+    $folder = [Environment]::GetFolderPath($special)
+    if ($folder -and $dest -ieq $folder.TrimEnd('\')) { throw ('Chọn thư mục con để giải nén ZIP, không dùng trực tiếp ' + $dest) }
+  }
+  $marker = '.sai-portable'
   $stageName = [IO.Path]::GetFileName($dest) + '.extract-' + [guid]::NewGuid().ToString('N')
   $stage = [IO.Path]::Combine($parent, $stageName)
   $prefix = $stage + '\'
@@ -156,8 +178,33 @@ function Install-PortableArchive([string]$file) {
       $single = Join-Path $stage (@($roots.Keys)[0])
       if ([IO.Directory]::Exists($single)) { $content = $single }
     }
-    [IO.Directory]::Move($content, $dest)
+    $old = $null
+    if ($replaceOld) {
+      # Chỉ thay thư mục do app giải nén (có file đánh dấu), hoặc mọi thứ trong đó đều có trong ZIP mới.
+      if (-not [IO.File]::Exists([IO.Path]::Combine($dest, $marker))) {
+        $foreign = @(Get-ChildItem -LiteralPath $dest -Force | Where-Object { -not (Test-Path -LiteralPath ([IO.Path]::Combine($content, $_.Name))) })
+        if ($foreign.Count) { throw ('Thư mục đã có file không thuộc ứng dụng này (vd. ' + $foreign[0].Name + '), không thay: ' + $dest + '. Đổi thư mục cài hoặc dọn thư mục rồi cài lại.') }
+      }
+      # Đổi tên bản cũ trước: app đang mở thì dừng ngay, bản cũ còn nguyên.
+      $old = $dest + '.old-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+      try { [IO.Directory]::Move($dest, $old) }
+      catch { throw ('Không thay được bản cũ (ứng dụng đang mở?), đã giữ nguyên: ' + $_.Exception.Message) }
+    }
+    try {
+      [IO.File]::WriteAllText([IO.Path]::Combine($content, $marker), 'Software Auto Installer')
+      [IO.Directory]::Move($content, $dest)
+    } catch {
+      if ($old) { [IO.Directory]::Move($old, $dest) }
+      throw
+    }
     Log ('Đã giải nén portable vào ' + $dest)
+    if ($old) {
+      try {
+        Add-Type -AssemblyName Microsoft.VisualBasic
+        [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($old, [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs, [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin)
+        Log ('Đã đưa bản portable cũ vào Thùng rác: ' + $old)
+      } catch { Log ('Chưa đưa được bản cũ vào Thùng rác, còn ở: ' + $old) }
+    }
   } finally {
     $zip.Dispose()
     if ($owned -and [IO.Directory]::Exists($stage)) {
@@ -200,6 +247,10 @@ try {
 
   if ($extension -eq '.zip') {
     Install-PortableArchive $file
+    if (-not $c.LaunchPath) {
+      $exe = Find-PortableExe ([IO.Path]::GetFullPath((Expand-Value $c.InstallDirectory)))
+      if ($exe) { $c.LaunchPath = $exe; Log ('EXE mở app: ' + $exe) } else { Log 'Không tìm thấy EXE chính trong ZIP, bỏ qua shortcut.' }
+    }
   } elseif ($extension -in @('.msix', '.appx', '.msixbundle', '.appxbundle')) {
     Add-AppxPackage -Path $file -ErrorAction Stop
     Log 'Đã cài gói MSIX/APPX.'
@@ -273,7 +324,7 @@ try {
       [void][Diagnostics.Process]::Start($psi)
     }
     if ($c.CreateShortcut) {
-      $safeName = ($c.AppName -replace '[<>:"/\\|?*]', '_')
+      $safeName = ($(if ($c.ShortcutName) { [string]$c.ShortcutName } else { [string]$c.AppName }) -replace '[<>:"/\\|?*]', '_')
       New-Shortcut $launch (Join-Path ([Environment]::GetFolderPath('Desktop')) ($safeName + '.lnk'))
     }
     }
