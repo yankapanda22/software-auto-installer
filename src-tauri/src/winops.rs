@@ -26,7 +26,7 @@ pub const MUTATING: &[&str] = &[
     "network.map", "network.disconnect",
     "security.toggle", "security.exclude", "security.unexclude", "security.update", "security.quickscan",
     "domain.join", "domain.leave", "update.download", "update.install", "update.restart",
-    "driver.wu.install", "library.replace", "update.cleanup", "font.install", "library.recycle",
+    "driver.wu.install", "library.replace", "update.cleanup", "font.install", "library.delete",
 ];
 
 /// Thao tác chỉ backend được gọi (sau khi tự kiểm tra SHA256 / người ký / thư mục Updates).
@@ -34,7 +34,7 @@ pub const MUTATING: &[&str] = &[
 pub const INTERNAL_ONLY: &[&str] = &[
     "update.check", "update.download", "update.install", "library.replace", "update.cleanup",
     "file.version", "driver.install", "driver.wu.install", "driver.scan", "driver.wu.search", "software.scan",
-    "font.install", "library.recycle",
+    "font.install", "library.delete",
 ];
 
 static SCRIPT: OnceLock<PathBuf> = OnceLock::new();

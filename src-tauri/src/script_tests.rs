@@ -199,17 +199,32 @@ fn font_folder_is_installed_and_reinstall_is_harmless() {
 }
 
 #[test]
-fn recycle_only_removes_paths_inside_the_library() {
+fn delete_is_permanent_and_stays_inside_the_library() {
     let t = Temp::new();
     let root = t.0.join("lib");
     std::fs::create_dir_all(root.join("App")).unwrap();
     std::fs::write(root.join("App").join("setup.exe"), "x").unwrap();
     std::fs::write(t.0.join("outside.exe"), "x").unwrap();
-    let outside = windows_op(&t.0, "library.recycle", json!({ "path": t.0.join("outside.exe"), "root": root }));
-    let whole_root = windows_op(&t.0, "library.recycle", json!({ "path": root, "root": root }));
+    let outside = windows_op(&t.0, "library.delete", json!({ "path": t.0.join("outside.exe"), "root": root }));
+    let whole_root = windows_op(&t.0, "library.delete", json!({ "path": root, "root": root }));
     assert!(!ok(&outside) && !ok(&whole_root), "{outside} {whole_root}");
     assert!(t.0.join("outside.exe").exists());
-    let r = windows_op(&t.0, "library.recycle", json!({ "path": root.join("App").join("setup.exe"), "root": root }));
+    // Thư mục bộ cài có file chỉ-đọc và junction trỏ ra ngoài: xóa hết trong kho, không đụng đích của junction.
+    let folder = root.join("Font");
+    std::fs::create_dir_all(folder.join("sub")).unwrap();
+    std::fs::write(folder.join("sub").join("a.ttf"), "a").unwrap();
+    let mut readonly = std::fs::metadata(folder.join("sub").join("a.ttf")).unwrap().permissions();
+    readonly.set_readonly(true);
+    std::fs::set_permissions(folder.join("sub").join("a.ttf"), readonly).unwrap();
+    let precious = t.0.join("precious");
+    std::fs::create_dir_all(&precious).unwrap();
+    std::fs::write(precious.join("keep.txt"), "keep").unwrap();
+    assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(folder.join("link")).arg(&precious).output().unwrap().status.success());
+    let r = windows_op(&t.0, "library.delete", json!({ "path": folder, "root": root }));
+    assert!(ok(&r) && r["data"]["Message"].as_str().unwrap_or_default().contains("xóa hẳn"), "{r}");
+    assert!(!folder.exists());
+    assert_eq!(read(precious.join("keep.txt")), "keep");
+    let r = windows_op(&t.0, "library.delete", json!({ "path": root.join("App").join("setup.exe"), "root": root }));
     assert!(ok(&r), "{r}");
     assert!(!root.join("App").exists() && root.is_dir());
 }

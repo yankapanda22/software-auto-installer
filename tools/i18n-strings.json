@@ -1027,7 +1027,6 @@
 "Chỉ xóa khỏi thư viện",
 "Xóa cả bộ cài",
 "Chỉ xóa khỏi thư viện: file bộ cài trên ổ đĩa vẫn được giữ nguyên.",
-"Xóa cả bộ cài: file trong kho được đưa vào Thùng rác (ổ mạng hoặc USB không có Thùng rác sẽ xóa hẳn).",
 "Giữ lại file của: {0} (nằm ngoài kho hoặc mục khác đang dùng).",
 "Chưa xóa được file: {0}",
 "Đang cài, cập nhật hoặc xử lý file. Đợi xong rồi mới xóa bộ cài.",
@@ -1036,5 +1035,7 @@
 "Đã cài {0} font mới, {1} font đã có sẵn.",
 "Không có file font (.ttf / .otf / .ttc).",
 "Không cài được font nào (cần quyền Administrator).",
-"Chỉ xóa bộ cài nằm trong thư mục kho."
+"Chỉ xóa bộ cài nằm trong thư mục kho.",
+"Xóa cả bộ cài: file trong kho bị xóa hẳn, không vào Thùng rác và không khôi phục được.",
+"Đã xóa hẳn bộ cài."
 ]

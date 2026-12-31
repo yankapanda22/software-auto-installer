@@ -263,7 +263,7 @@
             title: `Xóa ${ids.length} mục`, wide: true,
             body: h('div.prose', h('p', namesOf(ids).split('\n').map((l) => h('div', l))),
               h('p', 'Chỉ xóa khỏi thư viện: file bộ cài trên ổ đĩa vẫn được giữ nguyên.'),
-              h('p', 'Xóa cả bộ cài: file trong kho được đưa vào Thùng rác (ổ mạng hoặc USB không có Thùng rác sẽ xóa hẳn).')),
+              h('p', 'Xóa cả bộ cài: file trong kho bị xóa hẳn, không vào Thùng rác và không khôi phục được.')),
             footer: [S.btn('Hủy', () => m.close(), { kind: 'ghost' }),
               S.btn('Chỉ xóa khỏi thư viện', () => run(false), { kind: 'primary' }),
               S.btn('Xóa cả bộ cài', () => run(true), { kind: 'danger', icon: 'trash' })],

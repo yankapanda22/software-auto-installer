@@ -264,7 +264,7 @@ pub async fn library_add(app: State<'_, App>, kind: String, paths: Vec<String>) 
 pub async fn library_remove(app: State<'_, App>, ids: Vec<String>, delete_files: Option<bool>) -> R<Value> {
     let app = app.inner().clone();
     blocking(move || {
-        let (mut recycled, mut kept, mut failed, mut ids) = (0, Vec::new(), Vec::new(), ids);
+        let (mut deleted, mut kept, mut failed, mut ids) = (0, Vec::new(), Vec::new(), ids);
         if delete_files.unwrap_or(false) {
             if app.queue.lock().unwrap_or_else(|e| e.into_inner()).running || app.job_busy.load(Ordering::SeqCst)
                 || matches!(app.updates.lock().unwrap_or_else(|e| e.into_inner()).auto.phase, 1 | 3 | 4) {
@@ -273,15 +273,15 @@ pub async fn library_remove(app: State<'_, App>, ids: Vec<String>, delete_files:
             let (files, shared) = catalog::deletable(&app.snapshot(), &ids);
             kept = shared;
             for (id, path, root) in files {
-                match winops::run("library.recycle", json!({ "path": path, "root": root })) {
-                    Ok(_) => recycled += 1,
+                match winops::run("library.delete", json!({ "path": path, "root": root })) {
+                    Ok(_) => deleted += 1,
                     // Không xóa được file thì giữ mục trong thư viện để thử lại.
                     Err(error) => { failed.push(error.to_string().lines().next().unwrap_or("").to_string()); ids.retain(|x| *x != id); }
                 }
             }
         }
         catalog::remove(&mut app.store.lock().unwrap_or_else(|e| e.into_inner()), &ids)?;
-        Ok(json!({ "removed": ids.len(), "recycled": recycled, "kept": kept, "failed": failed }))
+        Ok(json!({ "removed": ids.len(), "deleted": deleted, "kept": kept, "failed": failed }))
     }).await
 }
 

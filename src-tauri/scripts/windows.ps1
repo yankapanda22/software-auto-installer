@@ -155,6 +155,16 @@ function Pick-Installer([string]$dir, [string[]]$extensions) {
   return @($all | Sort-Object Length -Descending)[0]
 }
 
+# Xoa han file / thu muc, ke ca file chi-doc. Junction / symlink chi go lien ket, khong xoa noi no tro toi.
+function Remove-Tree([string]$path) {
+  $item = Get-Item -LiteralPath $path -Force
+  if (-not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    if ($item.PSIsContainer) { foreach ($child in @(Get-ChildItem -LiteralPath $path -Force)) { Remove-Tree $child.FullName } }
+    else { $item.Attributes = [IO.FileAttributes]::Normal }
+  }
+  if ($item.PSIsContainer) { [IO.Directory]::Delete($path, $false) } else { [IO.File]::Delete($path) }
+}
+
 function Write-Prog([string]$path, [string]$stage, [long]$bytes, [long]$total, [switch]$Force, [long]$ms = 0) {
   if (-not $path) { return }
   $now = [DateTime]::UtcNow
@@ -878,17 +888,14 @@ try {
       if ($failed) { $message += ' Lỗi ' + $failed + ' font.' }
       [ordered]@{ Message = $message; Installed = $installed; Existing = $existing; Conflicts = $conflicts; Failed = $failed }
     }
-    'library.recycle' {
-      # Xoa bo cai cua muc vua bi xoa khoi thu vien (vao Thung rac). Chi trong thu muc kho.
+    'library.delete' {
+      # Xoa han bo cai cua muc vua bi xoa khoi thu vien (nguoi dung da chon). Chi trong thu muc kho.
       $root = [IO.Path]::GetFullPath([string]$p.root).TrimEnd('\'); $path = [IO.Path]::GetFullPath([string]$p.path).TrimEnd('\')
       if (-not $path.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Chỉ xóa bộ cài nằm trong thư mục kho.' }
-      Add-Type -AssemblyName Microsoft.VisualBasic
-      $ui = [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs; $bin = [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin
-      if (Test-Path -LiteralPath $path -PathType Container) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($path, $ui, $bin) }
-      else { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($path, $ui, $bin) }
+      Remove-Tree $path
       $parent = [IO.Path]::GetDirectoryName($path)
       if ($parent -ine $root -and -not @(Get-ChildItem -LiteralPath $parent -Force).Count) { Remove-Item -LiteralPath $parent -Force -ErrorAction SilentlyContinue }
-      [ordered]@{ Message = 'Đã đưa bộ cài vào Thùng rác.' }
+      [ordered]@{ Message = 'Đã xóa hẳn bộ cài.' }
     }
     'library.replace' {
       # Thay bo cai trong thu vien bang file moi tai ve (giu nguyen ten file de quy trinh/duong dan cu van dung); ban cu vao Thung rac

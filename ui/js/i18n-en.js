@@ -1028,7 +1028,6 @@ window.SAI_EN = {
  "Chỉ xóa khỏi thư viện": "Remove from library only",
  "Xóa cả bộ cài": "Delete installers too",
  "Chỉ xóa khỏi thư viện: file bộ cài trên ổ đĩa vẫn được giữ nguyên.": "Remove from library only: installer files stay on disk.",
- "Xóa cả bộ cài: file trong kho được đưa vào Thùng rác (ổ mạng hoặc USB không có Thùng rác sẽ xóa hẳn).": "Delete installers too: files in the store go to the Recycle Bin (network or USB drives without one delete permanently).",
  "Giữ lại file của: {0} (nằm ngoài kho hoặc mục khác đang dùng).": "Files kept for: {0} (outside the store or used by another item).",
  "Chưa xóa được file: {0}": "Could not delete files: {0}",
  "Đang cài, cập nhật hoặc xử lý file. Đợi xong rồi mới xóa bộ cài.": "Installing, updating or processing files. Wait before deleting installers.",
@@ -1037,5 +1036,7 @@ window.SAI_EN = {
  "Đã cài {0} font mới, {1} font đã có sẵn.": "Installed {0} new fonts, {1} already present.",
  "Không có file font (.ttf / .otf / .ttc).": "No font files (.ttf / .otf / .ttc).",
  "Không cài được font nào (cần quyền Administrator).": "No font could be installed (Administrator rights required).",
- "Chỉ xóa bộ cài nằm trong thư mục kho.": "Only installers inside the store folders can be deleted."
+ "Chỉ xóa bộ cài nằm trong thư mục kho.": "Only installers inside the store folders can be deleted.",
+ "Xóa cả bộ cài: file trong kho bị xóa hẳn, không vào Thùng rác và không khôi phục được.": "Delete installers too: files in the store are deleted permanently, not sent to the Recycle Bin, and cannot be recovered.",
+ "Đã xóa hẳn bộ cài.": "Installer deleted permanently."
 };
