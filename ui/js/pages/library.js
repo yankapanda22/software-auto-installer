@@ -196,7 +196,7 @@
             S.btn('Lưu thành bộ cài', () => savePreset(ids), { kind: 'ghost', icon: 'list' }),
             S.btn('Sắp xếp vào kho', () => arrange(ids), { kind: 'ghost', icon: 'archive', title: 'Chuyển file vào thư mục kho theo nhóm (kiểm tra SHA256 trước khi xóa nguồn)' }),
             h('span.spacer'),
-            S.btn('Xóa khỏi thư viện', () => remove(ids), { kind: 'danger-ghost', icon: 'trash' }),
+            S.btn('Xóa', () => remove(ids), { kind: 'danger-ghost', icon: 'trash' }),
             S.btn('', () => { selected.clear(); drawTable(); }, { kind: 'quiet', icon: 'x', title: 'Bỏ chọn' }));
         }
 
@@ -248,9 +248,26 @@
             load();
           }
         }
-        async function remove(ids) {
-          if (!await S.confirm('Xóa khỏi thư viện', `Gỡ ${ids.length} mục khỏi danh sách thư viện:\n${namesOf(ids)}\nFile bộ cài trên ổ đĩa vẫn được giữ nguyên.`, 'Xóa khỏi thư viện', true)) return;
-          if (await S.run('library_remove', { ids }) !== undefined) { selected.clear(); S.toast(`Đã xóa ${ids.length} mục khỏi thư viện.`); load(); S.refreshCounts(); }
+        function remove(ids) {
+          const run = async (deleteFiles) => {
+            m.close();
+            const r = await S.run('library_remove', { ids, deleteFiles });
+            if (r === undefined) return;
+            selected.clear();
+            S.toast(`Đã xóa ${r.removed} mục khỏi thư viện.`);
+            if (r.kept.length) S.toast(`Giữ lại file của: ${r.kept.join(', ')} (nằm ngoài kho hoặc mục khác đang dùng).`, 'warn');
+            if (r.failed.length) S.toast(`Chưa xóa được file: ${r.failed.join('; ')}`, 'error');
+            load(); S.refreshCounts();
+          };
+          const m = S.modal({
+            title: `Xóa ${ids.length} mục`, wide: true,
+            body: h('div.prose', h('p', namesOf(ids).split('\n').map((l) => h('div', l))),
+              h('p', 'Chỉ xóa khỏi thư viện: file bộ cài trên ổ đĩa vẫn được giữ nguyên.'),
+              h('p', 'Xóa cả bộ cài: file trong kho bị xóa hẳn, không vào Thùng rác và không khôi phục được.')),
+            footer: [S.btn('Hủy', () => m.close(), { kind: 'ghost' }),
+              S.btn('Chỉ xóa khỏi thư viện', () => run(false), { kind: 'primary' }),
+              S.btn('Xóa cả bộ cài', () => run(true), { kind: 'danger', icon: 'trash' })],
+          });
         }
 
         async function installDialog(ids) {

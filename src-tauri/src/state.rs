@@ -88,6 +88,8 @@ impl App {
         let result = { let _reset = Reset(&self.scanning); winops::run_list("software.scan", json!({})) };
         let rows = result?;
         let mut programs: Vec<Program> = rows.iter().map(Program::from_value).filter(|p| !p.name.is_empty()).collect();
+        let portable = crate::installer::portable_installed(&self.snapshot(), &programs);
+        programs.extend(portable);
         programs.sort_by_key(|p| p.name.to_lowercase());
         let installed = Installed { programs, scanned_at: crate::model::now_iso() };
         let base = self.base();

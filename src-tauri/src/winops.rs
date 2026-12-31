@@ -1,7 +1,7 @@
 //! Bridge to scripts/windows.ps1: JSON request file in, JSON result file out.
 //! No command-string concatenation; only whitelisted operations.
 use crate::paths;
-use crate::store::{atomic_write, read_json};
+use crate::store::{read_json};
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use std::os::windows::process::CommandExt;
@@ -26,7 +26,7 @@ pub const MUTATING: &[&str] = &[
     "network.map", "network.disconnect",
     "security.toggle", "security.exclude", "security.unexclude", "security.update", "security.quickscan",
     "domain.join", "domain.leave", "update.download", "update.install", "update.restart",
-    "driver.wu.install", "library.replace", "update.cleanup",
+    "driver.wu.install", "library.replace", "update.cleanup", "font.install", "library.delete",
 ];
 
 /// Thao tác chỉ backend được gọi (sau khi tự kiểm tra SHA256 / người ký / thư mục Updates).
@@ -34,6 +34,7 @@ pub const MUTATING: &[&str] = &[
 pub const INTERNAL_ONLY: &[&str] = &[
     "update.check", "update.download", "update.install", "library.replace", "update.cleanup",
     "file.version", "driver.install", "driver.wu.install", "driver.scan", "driver.wu.search", "software.scan",
+    "font.install", "library.delete",
 ];
 
 static SCRIPT: OnceLock<PathBuf> = OnceLock::new();
@@ -46,7 +47,7 @@ fn timeout_for(operation: &str) -> Option<Duration> {
     match operation {
         "system.backup" | "security.quickscan" | "software.uninstall" => None,
         // library.replace: chép bộ cài lớn (driver ~1 GB) lên NAS/USB có thể quá 10 phút.
-        "driver.install" | "driver.wu.install" | "update.download" | "update.install" | "library.replace" => Some(Duration::from_secs(30 * 60)),
+        "font.install" | "driver.install" | "driver.wu.install" | "update.download" | "update.install" | "library.replace" => Some(Duration::from_secs(30 * 60)),
         "update.check" => Some(Duration::from_secs(60)),
         // Windows Update có thể mất vài phút để tìm driver.
         "driver.wu.search" => Some(Duration::from_secs(10 * 60)),
@@ -77,7 +78,9 @@ fn run_inner(operation: &str, mut args: Value, on_progress: Option<&dyn Fn(&Valu
     let progress_path = dir.join("progress.json");
     if on_progress.is_some() { if let Some(o) = args.as_object_mut() { o.insert("progressPath".into(), json!(progress_path)); } }
     let outcome = (|| -> Result<Value> {
-        atomic_write(&request, &json!({ "operation": operation, "args": args, "resultPath": result_path }))?;
+        // Giữ khóa tới khi tiến trình con xong: không ai đổi được thao tác sẽ chạy bằng quyền Admin.
+        let body = serde_json::to_vec(&json!({ "operation": operation, "args": args, "resultPath": result_path }))?;
+        let (_request_lock, request) = paths::write_locked(&request, &body)?;
         let mut child = paths::powershell_command()
             .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
             .arg(script)

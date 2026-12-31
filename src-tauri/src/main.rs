@@ -10,6 +10,8 @@ mod history;
 mod installer;
 mod model;
 mod paths;
+#[cfg(test)]
+mod script_tests;
 mod secret;
 mod selftest;
 mod state;

@@ -212,7 +212,7 @@ fn row(store: &Store, item: &Value, kind: Kind, installed: &HashMap<String, cata
         "last": item.get("LastInstall").cloned().unwrap_or(Value::Null),
         "steps": steps, "args": m::wf_text(&workflow, "InstallerArguments"),
         "needsKey": auto && (key_source.is_empty() || key_source == "Prompt"),
-        "installable": m::installable(item, kind), "reference": item.get("IsReferenceOnly").and_then(Value::as_bool).unwrap_or(false),
+        "installable": m::installable(item, kind) || store.resolve_entry(item).map(|p| m::is_font_source(&p)).unwrap_or(false), "reference": item.get("IsReferenceOnly").and_then(Value::as_bool).unwrap_or(false),
         "notes": text(item, "Notes"), "detect": text(item, "DetectName"), "addedAt": text(item, "AddedAt"),
         "online": item.get("IsOnlineInstaller").and_then(Value::as_bool).unwrap_or(false),
     })
@@ -261,9 +261,28 @@ pub async fn library_add(app: State<'_, App>, kind: String, paths: Vec<String>) 
 }
 
 #[tauri::command]
-pub async fn library_remove(app: State<'_, App>, ids: Vec<String>) -> R<()> {
+pub async fn library_remove(app: State<'_, App>, ids: Vec<String>, delete_files: Option<bool>) -> R<Value> {
     let app = app.inner().clone();
-    blocking(move || catalog::remove(&mut app.store.lock().unwrap_or_else(|e| e.into_inner()), &ids)).await
+    blocking(move || {
+        let (mut deleted, mut kept, mut failed, mut ids) = (0, Vec::new(), Vec::new(), ids);
+        if delete_files.unwrap_or(false) {
+            if app.queue.lock().unwrap_or_else(|e| e.into_inner()).running || app.job_busy.load(Ordering::SeqCst)
+                || matches!(app.updates.lock().unwrap_or_else(|e| e.into_inner()).auto.phase, 1 | 3 | 4) {
+                anyhow::bail!("Đang cài, cập nhật hoặc xử lý file. Đợi xong rồi mới xóa bộ cài.");
+            }
+            let (files, shared) = catalog::deletable(&app.snapshot(), &ids);
+            kept = shared;
+            for (id, path, root) in files {
+                match winops::run("library.delete", json!({ "path": path, "root": root })) {
+                    Ok(_) => deleted += 1,
+                    // Không xóa được file thì giữ mục trong thư viện để thử lại.
+                    Err(error) => { failed.push(error.to_string().lines().next().unwrap_or("").to_string()); ids.retain(|x| *x != id); }
+                }
+            }
+        }
+        catalog::remove(&mut app.store.lock().unwrap_or_else(|e| e.into_inner()), &ids)?;
+        Ok(json!({ "removed": ids.len(), "deleted": deleted, "kept": kept, "failed": failed }))
+    }).await
 }
 
 #[tauri::command]
