@@ -87,6 +87,19 @@ pub fn kind_of(store: &Store, id: &str) -> Kind {
     match store.find(id) { Some(item) if is_driver(&item) => Kind::Driver, _ => Kind::Software }
 }
 
+/// File font, hoặc thư mục chứa font mà không có bộ cài nào: "cài" bằng cách chép vào Fonts của Windows.
+pub fn is_font_source(path: &std::path::Path) -> bool {
+    let ext = |p: &std::path::Path| p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let is_font = |p: &std::path::Path| matches!(ext(p).as_str(), "ttf" | "otf" | "ttc");
+    if path.is_file() { return is_font(path); }
+    let mut found = false;
+    for entry in walkdir::WalkDir::new(path).into_iter().flatten().filter(|e| e.file_type().is_file()) {
+        if matches!(ext(entry.path()).as_str(), "exe" | "msi" | "msix" | "appx" | "msixbundle" | "appxbundle" | "bat" | "cmd") { return false; }
+        found |= is_font(entry.path());
+    }
+    found
+}
+
 pub fn installable(item: &Value, kind: Kind) -> bool {
     let k = text(item, "Kind").to_uppercase();
     // "PORTABLE_ZIP": ZIP portable thêm từ bản 19 (giải nén vào thư mục đích, tạo shortcut).
@@ -115,4 +128,21 @@ pub fn ago(iso: &str) -> String {
 
 pub fn now_iso() -> String {
     chrono::Utc::now().to_rfc3339()
+}
+
+#[cfg(test)]
+mod font_tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_of_fonts_is_a_font_source_but_an_installer_folder_is_not() {
+        let dir = std::env::temp_dir().join(format!("sai-font-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        assert!(!is_font_source(&dir));
+        std::fs::write(dir.join("sub").join("A.TTF"), "x").unwrap();
+        assert!(is_font_source(&dir) && is_font_source(&dir.join("sub").join("A.TTF")));
+        std::fs::write(dir.join("setup.exe"), "x").unwrap();
+        assert!(!is_font_source(&dir) && !is_font_source(&dir.join("setup.exe")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

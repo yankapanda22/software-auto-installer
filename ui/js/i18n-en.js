@@ -1023,5 +1023,19 @@ window.SAI_EN = {
  "Bộ cài trong ZIP ({0}) không có chữ ký số hợp lệ ({1}), app không tự chạy. File đã giải nén ở {2}": "The installer in the ZIP ({0}) has no valid digital signature ({1}), so the app will not run it. Extracted to {2}",
  "Chọn thư mục con để giải nén ZIP, không dùng trực tiếp {0}": "Choose a subfolder to extract the ZIP into; do not use {0} directly",
  "Thư mục đã có file không thuộc ứng dụng này (vd. {0}), không thay: {1}. Đổi thư mục cài hoặc dọn thư mục rồi cài lại.": "The folder contains files that do not belong to this app (e.g. {0}), not replaced: {1}. Change the install folder or clear it, then install again.",
- "Không thay được bản cũ (ứng dụng đang mở?), đã giữ nguyên: {0}": "Could not replace the old version (is the app running?), it was left unchanged: {0}"
+ "Không thay được bản cũ (ứng dụng đang mở?), đã giữ nguyên: {0}": "Could not replace the old version (is the app running?), it was left unchanged: {0}",
+ "Xóa {0} mục": "Delete {0} items",
+ "Chỉ xóa khỏi thư viện": "Remove from library only",
+ "Xóa cả bộ cài": "Delete installers too",
+ "Chỉ xóa khỏi thư viện: file bộ cài trên ổ đĩa vẫn được giữ nguyên.": "Remove from library only: installer files stay on disk.",
+ "Xóa cả bộ cài: file trong kho được đưa vào Thùng rác (ổ mạng hoặc USB không có Thùng rác sẽ xóa hẳn).": "Delete installers too: files in the store go to the Recycle Bin (network or USB drives without one delete permanently).",
+ "Giữ lại file của: {0} (nằm ngoài kho hoặc mục khác đang dùng).": "Files kept for: {0} (outside the store or used by another item).",
+ "Chưa xóa được file: {0}": "Could not delete files: {0}",
+ "Đang cài, cập nhật hoặc xử lý file. Đợi xong rồi mới xóa bộ cài.": "Installing, updating or processing files. Wait before deleting installers.",
+ "Đang cài font": "Installing fonts",
+ "Đã cài font.": "Fonts installed.",
+ "Đã cài {0} font mới, {1} font đã có sẵn.": "Installed {0} new fonts, {1} already present.",
+ "Không có file font (.ttf / .otf / .ttc).": "No font files (.ttf / .otf / .ttc).",
+ "Không cài được font nào (cần quyền Administrator).": "No font could be installed (Administrator rights required).",
+ "Chỉ xóa bộ cài nằm trong thư mục kho.": "Only installers inside the store folders can be deleted."
 };

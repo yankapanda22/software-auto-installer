@@ -104,7 +104,7 @@ const DRIVER_CATALOG: &[DrvKnown] = &[
 /// Kết quả "Kiểm tra tất cả" còn mới trong khoảng này thì bỏ qua (GitHub giới hạn ~60 lượt/giờ).
 const FRESH_HOURS: i64 = 6;
 /// Đổi khi cách lấy phiên bản thay đổi → kết quả cũ trong cache bị bỏ.
-const CACHE_RULE: &str = "v3";
+const CACHE_RULE: &str = "v4";
 
 #[derive(Clone, Default)]
 pub struct Check {

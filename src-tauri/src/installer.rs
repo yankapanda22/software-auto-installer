@@ -1,7 +1,7 @@
 //! Install queue: items are installed one after another with scripts/install.ps1
 //! (or PnPUtil for INF/folder drivers). Results go to the manifest and history.
 use crate::catalog::driver_target;
-use crate::model::{mode_of, name_of, workflow_of, wf_text};
+use crate::model::{is_font_source, mode_of, name_of, workflow_of, wf_text};
 use crate::paths::{self, segment};
 use crate::store::{atomic_write, read_json, text, Store};
 use crate::winops::{self, CREATE_NO_WINDOW};
@@ -300,7 +300,15 @@ fn run_queue_inner(store: Arc<Mutex<Store>>, queue: Arc<Mutex<Queue>>, script: P
             None => Outcome { ok: false, cancelled: false, message: "Mục không còn trong thư viện.".into(), reboot: false, exit_code: Value::Null, log: String::new() },
             Some(item) => {
                 let driver = { let s = store.lock().unwrap_or_else(|e| e.into_inner()); driver_target(&s, &item) };
-                if let Some(path) = driver {
+                let font = store.lock().unwrap_or_else(|e| e.into_inner()).resolve_entry(&item).ok().filter(|p| is_font_source(p));
+                if let Some(path) = font {
+                    { queue.lock().unwrap_or_else(|e| e.into_inner()).items[index].stage = "Đang cài font".into(); }
+                    notify();
+                    match winops::run("font.install", json!({ "path": path })) {
+                        Ok(data) => Outcome { ok: true, cancelled: false, message: winops::message(&data, "Đã cài font."), reboot: false, exit_code: Value::Null, log: String::new() },
+                        Err(e) => Outcome { ok: false, cancelled: false, message: e.to_string(), reboot: false, exit_code: Value::Null, log: String::new() },
+                    }
+                } else if let Some(path) = driver {
                     { queue.lock().unwrap_or_else(|e| e.into_inner()).items[index].stage = "Đang cài driver bằng PnPUtil".into(); }
                     notify();
                     match winops::run("driver.install", json!({ "path": path })) {

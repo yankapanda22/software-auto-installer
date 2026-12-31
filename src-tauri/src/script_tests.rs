@@ -138,3 +138,78 @@ fn portable_upgrade_keeps_the_old_copy_intact_when_a_file_is_in_use() {
     assert!(!ok(&r), "{r}");
     assert_eq!((read(dest.join("App.exe")), read(dest.join("a.dll"))), ("v1".into(), "a1".into()));
 }
+
+/// Nạp các hàm của windows.ps1 (không chạy phần điều phối), thay Get-WebText bằng dữ liệu mẫu rồi chạy `body`.
+fn with_windows_functions(temp: &Path, body: &str) -> String {
+    let script = temp.join("windows.ps1");
+    std::fs::write(&script, format!("\u{feff}{}", include_str!("../scripts/windows.ps1").trim_start_matches('\u{feff}'))).unwrap();
+    let harness = format!("$ErrorActionPreference = 'Stop'\n$ast = [System.Management.Automation.Language.Parser]::ParseFile('{}', [ref]$null, [ref]$null)\n\
+        foreach ($f in $ast.FindAll({{ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }}, $false)) {{ . ([scriptblock]::Create($f.Extent.Text)) }}\n{body}\n", script.display());
+    let file = temp.join("harness.ps1");
+    std::fs::write(&file, format!("\u{feff}{harness}")).unwrap();
+    let out = crate::paths::powershell_command().args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]).arg(&file).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().replace("\r\n", "\n")
+}
+
+#[test]
+fn winget_exe_installer_with_silent_switch_can_be_installed_silently() {
+    let t = Temp::new();
+    let out = with_windows_functions(&t.0, r#"
+function Get-WebText([string]$url) {
+  if ($url -like '*api.github.com*') { return '[{"type":"dir","name":"26.07"}]' }
+  return @'
+PackageIdentifier: 7zip.7zip
+Installers:
+- Architecture: x64
+  InstallerType: exe
+  InstallerUrl: https://github.com/ip7z/7zip/releases/download/26.07/7z2607-x64.exe
+  InstallerSha256: 8E060D5A418D7F546BFE731676C8ECCF7955F529F17B15A33BF4059200C37E49
+  InstallerSwitches:
+    Silent: /S
+    SilentWithProgress: /S
+'@
+}
+$r = Check-Winget '7zip.7zip' 'exe'
+"args=" + (Silent-Args $r.Type 'x.exe')
+"unsafe=" + (Silent-Args 'switch:/S & calc.exe' 'x.exe')
+"#);
+    assert_eq!(out, "args=/S\nunsafe=");
+}
+
+#[test]
+fn font_folder_is_installed_and_reinstall_is_harmless() {
+    let t = Temp::new();
+    let source = t.0.join("Font");
+    std::fs::create_dir_all(source.join("sub")).unwrap();
+    for (name, body) in [("A.ttf", "a"), ("sub/B.otf", "b"), ("note.txt", "n")] { std::fs::write(source.join(name), body).unwrap(); }
+    let fonts = t.0.join("Fonts");
+    std::fs::create_dir_all(&fonts).unwrap();
+    std::fs::write(fonts.join("B.otf"), "khac noi dung").unwrap();
+    let key = format!("HKCU:\\Software\\SAI-test-{}", uuid::Uuid::new_v4().simple());
+    let args = json!({ "path": source, "fontDir": fonts, "registry": key });
+    let first = windows_op(&t.0, "font.install", args.clone());
+    let second = windows_op(&t.0, "font.install", args);
+    let registered = with_windows_functions(&t.0, &format!("(Get-ItemProperty -LiteralPath '{key}').'A (TrueType)'\nRemove-Item -LiteralPath '{key}' -Recurse"));
+    assert!(ok(&first) && ok(&second), "{first} {second}");
+    assert_eq!((read(fonts.join("A.ttf")), read(fonts.join("B.otf"))), ("a".into(), "khac noi dung".into()));
+    assert!(!fonts.join("note.txt").exists());
+    assert_eq!((first["data"]["Installed"].as_u64(), second["data"]["Installed"].as_u64(), first["data"]["Conflicts"].as_u64()), (Some(1), Some(0), Some(1)), "{first}");
+    assert_eq!(registered, "A.ttf");
+}
+
+#[test]
+fn recycle_only_removes_paths_inside_the_library() {
+    let t = Temp::new();
+    let root = t.0.join("lib");
+    std::fs::create_dir_all(root.join("App")).unwrap();
+    std::fs::write(root.join("App").join("setup.exe"), "x").unwrap();
+    std::fs::write(t.0.join("outside.exe"), "x").unwrap();
+    let outside = windows_op(&t.0, "library.recycle", json!({ "path": t.0.join("outside.exe"), "root": root }));
+    let whole_root = windows_op(&t.0, "library.recycle", json!({ "path": root, "root": root }));
+    assert!(!ok(&outside) && !ok(&whole_root), "{outside} {whole_root}");
+    assert!(t.0.join("outside.exe").exists());
+    let r = windows_op(&t.0, "library.recycle", json!({ "path": root.join("App").join("setup.exe"), "root": root }));
+    assert!(ok(&r), "{r}");
+    assert!(!root.join("App").exists() && root.is_dir());
+}

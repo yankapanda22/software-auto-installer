@@ -26,7 +26,7 @@ pub const MUTATING: &[&str] = &[
     "network.map", "network.disconnect",
     "security.toggle", "security.exclude", "security.unexclude", "security.update", "security.quickscan",
     "domain.join", "domain.leave", "update.download", "update.install", "update.restart",
-    "driver.wu.install", "library.replace", "update.cleanup",
+    "driver.wu.install", "library.replace", "update.cleanup", "font.install", "library.recycle",
 ];
 
 /// Thao tác chỉ backend được gọi (sau khi tự kiểm tra SHA256 / người ký / thư mục Updates).
@@ -34,6 +34,7 @@ pub const MUTATING: &[&str] = &[
 pub const INTERNAL_ONLY: &[&str] = &[
     "update.check", "update.download", "update.install", "library.replace", "update.cleanup",
     "file.version", "driver.install", "driver.wu.install", "driver.scan", "driver.wu.search", "software.scan",
+    "font.install", "library.recycle",
 ];
 
 static SCRIPT: OnceLock<PathBuf> = OnceLock::new();
@@ -46,7 +47,7 @@ fn timeout_for(operation: &str) -> Option<Duration> {
     match operation {
         "system.backup" | "security.quickscan" | "software.uninstall" => None,
         // library.replace: chép bộ cài lớn (driver ~1 GB) lên NAS/USB có thể quá 10 phút.
-        "driver.install" | "driver.wu.install" | "update.download" | "update.install" | "library.replace" => Some(Duration::from_secs(30 * 60)),
+        "font.install" | "driver.install" | "driver.wu.install" | "update.download" | "update.install" | "library.replace" => Some(Duration::from_secs(30 * 60)),
         "update.check" => Some(Duration::from_secs(60)),
         // Windows Update có thể mất vài phút để tìm driver.
         "driver.wu.search" => Some(Duration::from_secs(10 * 60)),

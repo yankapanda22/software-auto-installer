@@ -80,6 +80,36 @@ pub fn remove(store: &mut Store, ids: &[String]) -> Result<()> {
     store.save_manifest()
 }
 
+/// Bộ cài được phép xóa cùng mục: nằm trong kho và không mục nào khác dùng (kể cả file bên trong thư mục đó).
+/// Trả (danh sách (id, đường dẫn, thư mục kho), tên các mục phải giữ file).
+pub fn deletable(store: &Store, ids: &[String]) -> (Vec<(String, PathBuf, PathBuf)>, Vec<String>) {
+    let items = store.all_items();
+    let used: Vec<(String, PathBuf)> = items.iter().flat_map(|item| {
+        let id = text(item, "Id");
+        let mut paths: Vec<PathBuf> = store.resolve_entry(item).ok().into_iter().collect();
+        for resource in item.get("Resources").and_then(Value::as_array).cloned().unwrap_or_default() {
+            let base = text(&resource, "PathBase");
+            paths.push(store.resolve_resource(&text(&resource, "Path"), if base.is_empty() { "App" } else { &base }));
+        }
+        paths.into_iter().map(move |p| (id.clone(), p))
+    }).collect();
+    let (mut files, mut kept) = (Vec::new(), Vec::new());
+    for item in &items {
+        let id = text(item, "Id");
+        if !ids.contains(&id) { continue; }
+        let Ok(path) = store.resolve_entry(item) else { continue };
+        if !path.exists() { continue; }
+        let root = crate::store::ROOTS.iter().map(|(key, _)| store.root_path(key))
+            .find(|root| crate::paths::within(root, &path) && crate::paths::normalize(root) != crate::paths::normalize(&path));
+        let shared = used.iter().any(|(other, p)| *other != id && (crate::paths::within(&path, p) || crate::paths::within(p, &path)));
+        match root {
+            Some(root) if !shared => files.push((id, path, root)),
+            _ => kept.push(name_of(item)),
+        }
+    }
+    (files, kept)
+}
+
 pub fn set_category(store: &mut Store, kind: Kind, ids: &[String], name: &str) -> Result<()> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 80 { bail!("Tên nhóm dài 1–80 ký tự."); }
@@ -429,4 +459,33 @@ pub fn driver_target(store: &Store, item: &Value) -> Option<PathBuf> {
     let path = store.resolve_entry(item).ok()?;
     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     if path.is_dir() || ext == "inf" { Some(path) } else { None }
+}
+
+#[cfg(test)]
+mod delete_tests {
+    use super::*;
+
+    #[test]
+    fn only_unshared_files_inside_the_library_are_deleted() {
+        let base = std::env::temp_dir().join(format!("sai-del-{}", uuid::Uuid::new_v4().simple()));
+        let mut store = Store::load(&base).unwrap();
+        let root = store.root_path("SetupRoot");
+        for name in ["own/a.exe", "shared/b.exe", "Font/x.ttf"] {
+            std::fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
+            std::fs::write(root.join(name), "x").unwrap();
+        }
+        let outside = base.join("outside.exe");
+        std::fs::write(&outside, "x").unwrap();
+        for (id, file) in [("own", "own/a.exe"), ("s1", "shared/b.exe"), ("s2", "shared/b.exe"), ("group", "Font")] {
+            store.list_mut("Apps").push(json!({ "Id": id, "DisplayName": id, "FileName": file }));
+        }
+        store.list_mut("Apps").push(json!({ "Id": "font", "DisplayName": "font", "FileName": "Font/x.ttf" }));
+        store.list_mut("Apps").push(json!({ "Id": "out", "DisplayName": "out", "SourcePath": outside.display().to_string() }));
+        let ids: Vec<String> = ["own", "s1", "group", "out"].iter().map(|s| s.to_string()).collect();
+        let (files, kept) = deletable(&store, &ids);
+        // "s1" dùng chung với "s2", "group" chứa file của "font", "out" nằm ngoài kho → giữ file.
+        assert_eq!(files.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), vec!["own"]);
+        assert_eq!(kept.len(), 3, "{kept:?}");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 }

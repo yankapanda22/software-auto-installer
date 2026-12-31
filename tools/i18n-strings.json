@@ -1022,5 +1022,19 @@
  "Bộ cài trong ZIP ({0}) không có chữ ký số hợp lệ ({1}), app không tự chạy. File đã giải nén ở {2}",
  "Chọn thư mục con để giải nén ZIP, không dùng trực tiếp {0}",
  "Thư mục đã có file không thuộc ứng dụng này (vd. {0}), không thay: {1}. Đổi thư mục cài hoặc dọn thư mục rồi cài lại.",
- "Không thay được bản cũ (ứng dụng đang mở?), đã giữ nguyên: {0}"
+ "Không thay được bản cũ (ứng dụng đang mở?), đã giữ nguyên: {0}",
+"Xóa {0} mục",
+"Chỉ xóa khỏi thư viện",
+"Xóa cả bộ cài",
+"Chỉ xóa khỏi thư viện: file bộ cài trên ổ đĩa vẫn được giữ nguyên.",
+"Xóa cả bộ cài: file trong kho được đưa vào Thùng rác (ổ mạng hoặc USB không có Thùng rác sẽ xóa hẳn).",
+"Giữ lại file của: {0} (nằm ngoài kho hoặc mục khác đang dùng).",
+"Chưa xóa được file: {0}",
+"Đang cài, cập nhật hoặc xử lý file. Đợi xong rồi mới xóa bộ cài.",
+"Đang cài font",
+"Đã cài font.",
+"Đã cài {0} font mới, {1} font đã có sẵn.",
+"Không có file font (.ttf / .otf / .ttc).",
+"Không cài được font nào (cần quyền Administrator).",
+"Chỉ xóa bộ cài nằm trong thư mục kho."
 ]

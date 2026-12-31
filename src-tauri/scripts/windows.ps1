@@ -230,7 +230,11 @@ function Silent-Args([string]$type, [string]$file) {
     '^nvidia$' { return '-s -noreboot' }
     '^inno$' { return '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-' }
     '^(wix|burn)$' { return '/quiet /norestart' }
-    default { return $null }
+    default {
+      # 'switch:<tham so>' tu manifest winget: chi nhan cac co don gian dang /S, -q, --silent (khong co gia tri tuy y).
+      if ($type -match '^switch:((?:/|--?)[A-Za-z][A-Za-z0-9_=-]*(?: (?:/|--?)[A-Za-z][A-Za-z0-9_=-]*){0,7})$') { return $Matches[1] }
+      return $null
+    }
   }
 }
 function Check-Edge {
@@ -369,7 +373,7 @@ function Check-Winget([string]$id, [string]$prefer = '') {
   $latest = @($versions | Sort-Object { Version-Key $_ } -Descending)[0]
   $yaml = Get-WebText ('https://raw.githubusercontent.com/microsoft/winget-pkgs/master/' + $path + '/' + $latest + '/' + $id + '.installer.yaml')
   # Doc danh sach Installers theo tung muc (gia tri goc ap dung cho moi muc neu muc khong ghi de)
-  $root = @{ Type = ''; Locale = ''; Scope = '' }
+  $root = @{ Type = ''; Locale = ''; Scope = ''; Silent = '' }
   $cands = New-Object System.Collections.ArrayList
   $cur = $null; $inInstallers = $false; $itemIndent = -1
   foreach ($line in ($yaml -split "`r?`n")) {
@@ -382,10 +386,14 @@ function Check-Winget([string]$id, [string]$prefer = '') {
       elseif ($line -match '^Scope:\s*(\S+)') { $root.Scope = $Matches[1] }
       continue
     }
-    if (-not $inInstallers) { continue }
+    # Bo cai loai 'exe' chi cai im lang duoc bang tham so ghi trong manifest (InstallerSwitches > Silent)
+    if (-not $inInstallers) {
+      if ($line -match '^\s+Silent:\s*(.+?)\s*$') { $root.Silent = $Matches[1].Trim("'", '"') }
+      continue
+    }
     if ($line -match '^(\s*)-\s' -and ($itemIndent -lt 0 -or $Matches[1].Length -le $itemIndent)) {
       $itemIndent = $Matches[1].Length
-      $cur = [pscustomobject]@{ Arch = ''; Scope = $root.Scope; Type = $root.Type; Locale = $root.Locale; Url = ''; Sha = '' }
+      $cur = [pscustomobject]@{ Arch = ''; Scope = $root.Scope; Type = $root.Type; Locale = $root.Locale; Url = ''; Sha = ''; Silent = $root.Silent }
       [void]$cands.Add($cur)
     }
     if ($null -eq $cur) { continue }
@@ -396,6 +404,7 @@ function Check-Winget([string]$id, [string]$prefer = '') {
     elseif ($kv -match '^InstallerLocale:\s*(\S+)') { $cur.Locale = $Matches[1] }
     elseif ($kv -match '^InstallerUrl:\s*(\S+)') { $cur.Url = $Matches[1].Trim("'", '"') }
     elseif ($kv -match '^InstallerSha256:\s*([0-9A-Fa-f]{64})') { $cur.Sha = $Matches[1] }
+    elseif ($kv -match '^Silent:\s*(.+?)\s*$') { $cur.Silent = $Matches[1].Trim("'", '"') }
   }
   $cands = @($cands | Where-Object { $_.Url -match '^https://' })
   if ($cands.Count -eq 0) { throw "Không đọc được link tải của $id $latest." }
@@ -413,8 +422,10 @@ function Check-Winget([string]$id, [string]$prefer = '') {
     $score
   } -Descending | Select-Object -First 1
   $ext = switch -Regex ($best.Type) { 'msi|wix' { '.msi' } 'zip' { '.zip' } default { '.exe' } }
+  $type = [string]$best.Type
+  if ($type -eq 'exe' -and $best.Silent) { $type = 'switch:' + $best.Silent }
   [ordered]@{ Version = $latest; Url = $best.Url; FileName = (File-FromUrl $best.Url ($id + '_' + $latest + $ext))
-    Type = [string]$best.Type; Source = ('winget · ' + $id + $(if ($best.Arch) { ' · ' + $best.Arch } else { '' })); Sha256 = $best.Sha }
+    Type = $type; Source = ('winget · ' + $id + $(if ($best.Arch) { ' · ' + $best.Arch } else { '' })); Sha256 = $best.Sha }
 }
 
 try {
@@ -833,6 +844,51 @@ try {
         $reboot = ($exit -in @(3010, 1641))
         [ordered]@{ Message = 'Đã cài xong.' + $(if ($reboot) { ' Cần khởi động lại Windows để hoàn tất.' } else { '' }); Running = $running; RebootRequired = $reboot }
       }
+    }
+    'font.install' {
+      $source = [IO.Path]::GetFullPath([string]$p.path)
+      $custom = [bool][string]$p.fontDir
+      $fonts = $(if ($custom) { [string]$p.fontDir } else { Join-Path $env:WINDIR 'Fonts' })
+      $key = $(if ([string]$p.registry) { [string]$p.registry } else { 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts' })
+      $files = @(Get-ChildItem -LiteralPath $source -Recurse -File | Where-Object { @('.ttf', '.otf', '.ttc') -contains $_.Extension.ToLower() })
+      if (-not $files.Count) { throw 'Không có file font (.ttf / .otf / .ttc).' }
+      if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
+      if (-not $custom) {
+        Add-Type -Namespace SAI -Name Fonts -MemberDefinition '[DllImport("gdi32.dll", CharSet = CharSet.Unicode)] public static extern int AddFontResource(string file); [DllImport("user32.dll")] public static extern System.IntPtr SendMessageTimeout(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l, uint f, uint t, out System.IntPtr r);'
+      }
+      $installed = 0; $existing = 0; $conflicts = 0; $failed = 0
+      foreach ($f in $files) {
+        try {
+          $dest = Join-Path $fonts $f.Name
+          if (Test-Path -LiteralPath $dest) {
+            # Không ghi đè font đang có (có thể là font của Windows).
+            if ((Get-FileHash -LiteralPath $dest).Hash -ne (Get-FileHash -LiteralPath $f.FullName).Hash) { $conflicts++; continue }
+            $existing++
+          } else { Copy-Item -LiteralPath $f.FullName -Destination $dest; $installed++ }
+          $name = $f.BaseName + $(if ($f.Extension -ieq '.otf') { ' (OpenType)' } else { ' (TrueType)' })
+          New-ItemProperty -LiteralPath $key -Name $name -Value $f.Name -PropertyType String -Force | Out-Null
+          if (-not $custom) { [void][SAI.Fonts]::AddFontResource($dest) }
+        } catch { $failed++ }
+      }
+      if ($failed -eq $files.Count) { throw 'Không cài được font nào (cần quyền Administrator).' }
+      # Báo cho các app đang mở biết danh sách font đã đổi (WM_FONTCHANGE).
+      if (-not $custom) { $r = [IntPtr]::Zero; [void][SAI.Fonts]::SendMessageTimeout([IntPtr]0xffff, 0x001D, [IntPtr]::Zero, [IntPtr]::Zero, 2, 1000, [ref]$r) }
+      $message = 'Đã cài ' + $installed + ' font mới, ' + $existing + ' font đã có sẵn.'
+      if ($conflicts) { $message += ' Giữ nguyên ' + $conflicts + ' font trùng tên nhưng khác nội dung.' }
+      if ($failed) { $message += ' Lỗi ' + $failed + ' font.' }
+      [ordered]@{ Message = $message; Installed = $installed; Existing = $existing; Conflicts = $conflicts; Failed = $failed }
+    }
+    'library.recycle' {
+      # Xoa bo cai cua muc vua bi xoa khoi thu vien (vao Thung rac). Chi trong thu muc kho.
+      $root = [IO.Path]::GetFullPath([string]$p.root).TrimEnd('\'); $path = [IO.Path]::GetFullPath([string]$p.path).TrimEnd('\')
+      if (-not $path.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Chỉ xóa bộ cài nằm trong thư mục kho.' }
+      Add-Type -AssemblyName Microsoft.VisualBasic
+      $ui = [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs; $bin = [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin
+      if (Test-Path -LiteralPath $path -PathType Container) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($path, $ui, $bin) }
+      else { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($path, $ui, $bin) }
+      $parent = [IO.Path]::GetDirectoryName($path)
+      if ($parent -ine $root -and -not @(Get-ChildItem -LiteralPath $parent -Force).Count) { Remove-Item -LiteralPath $parent -Force -ErrorAction SilentlyContinue }
+      [ordered]@{ Message = 'Đã đưa bộ cài vào Thùng rác.' }
     }
     'library.replace' {
       # Thay bo cai trong thu vien bang file moi tai ve (giu nguyen ten file de quy trinh/duong dan cu van dung); ban cu vao Thung rac
